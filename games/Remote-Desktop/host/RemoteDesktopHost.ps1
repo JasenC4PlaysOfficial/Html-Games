@@ -35,6 +35,7 @@ $source = @'
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -46,6 +47,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Microsoft.Win32.SafeHandles;
 
 namespace RemoteDesktopHost
 {
@@ -259,6 +261,98 @@ namespace RemoteDesktopHost
             }
         }
 
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+        // Puts text or a picture on the Windows clipboard. The clipboard only works from an STA thread.
+        public static bool SetClipboard(string text, byte[] image)
+        {
+            bool ok = false;
+            Thread t = new Thread(delegate()
+            {
+                try
+                {
+                    if (text != null)
+                    {
+                        if (text.Length == 0) Clipboard.Clear();
+                        else Clipboard.SetDataObject(new DataObject(DataFormats.UnicodeText, text), true, 8, 80);
+                    }
+                    else
+                    {
+                        using (MemoryStream ms = new MemoryStream(image))
+                        using (Image img = Image.FromStream(ms))
+                        using (Bitmap bmp = new Bitmap(img))
+                        using (MemoryStream png = new MemoryStream())
+                        {
+                            bmp.Save(png, ImageFormat.Png);
+                            DataObject d = new DataObject();
+                            d.SetData(DataFormats.Bitmap, true, bmp);
+                            d.SetData("PNG", false, png);
+                            Clipboard.SetDataObject(d, true, 8, 80);
+                        }
+                    }
+                    ok = true;
+                }
+                catch { }
+            });
+            t.SetApartmentState(ApartmentState.STA);
+            t.IsBackground = true;
+            t.Start();
+            t.Join(10000);
+            return ok;
+        }
+
+        // Turns whatever name the viewer sent into a plain file name: no folders, no characters Windows refuses.
+        public static string SafeFileName(string name)
+        {
+            name = (name ?? "").Replace('\\', '/');
+            int slash = name.LastIndexOf('/');
+            if (slash >= 0) name = name.Substring(slash + 1);
+            char[] bad = Path.GetInvalidFileNameChars();
+            StringBuilder sb = new StringBuilder();
+            foreach (char c in name) sb.Append(c < 32 || Array.IndexOf(bad, c) >= 0 ? '_' : c);
+            name = sb.ToString().Trim().TrimEnd('.', ' ');
+            if (name.Length == 0) name = "file";
+            if (name.Length > 150)
+            {
+                string ext = Path.GetExtension(name);
+                if (ext.Length > 20) ext = "";
+                name = name.Substring(0, 150 - ext.Length) + ext;
+            }
+            string stem = Path.GetFileNameWithoutExtension(name).ToUpperInvariant();
+            if (Regex.IsMatch(stem, "^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$")) name = "_" + name;
+            return name;
+        }
+
+        // Never overwrites: "photo.png" becomes "photo (2).png" if it is already there.
+        public static string UniquePath(string folder, string name)
+        {
+            string path = Path.Combine(folder, name);
+            string stem = Path.GetFileNameWithoutExtension(name), ext = Path.GetExtension(name);
+            for (int i = 2; (File.Exists(path) || Directory.Exists(path)) && i < 10000; i++)
+                path = Path.Combine(folder, stem + " (" + i + ")" + ext);
+            return path;
+        }
+
+        // Marks a received file as "came from another computer", the same way browsers mark downloads,
+        // so Windows shows its usual warning before running it.
+        public static void MarkDownloaded(string path)
+        {
+            try
+            {
+                using (SafeFileHandle h = CreateFile(path + ":Zone.Identifier", 0x40000000, 0, IntPtr.Zero, 2, 0x80, IntPtr.Zero))
+                {
+                    if (h.IsInvalid) return;
+                    using (FileStream fs = new FileStream(h, FileAccess.Write))
+                    {
+                        byte[] b = Encoding.ASCII.GetBytes("[ZoneTransfer]\r\nZoneId=3\r\n");
+                        fs.Write(b, 0, b.Length);
+                    }
+                }
+            }
+            catch { }
+        }
+
         // Briefly shows a differently coloured square in the top-left corner of every monitor so the
         // host page can tell which captured screen belongs to which monitor.
         public static void ShowMarkers(int ms)
@@ -302,7 +396,8 @@ namespace RemoteDesktopHost
     public class Server
     {
         readonly int port;
-        readonly string htmlPath, configPath, token, origin;
+        readonly string htmlPath, configPath, token, origin, incomingDir;
+        const long MaxFileBytes = 2147483648L, MaxClipTextBytes = 8000000L, MaxClipImageBytes = 64000000L;
         readonly bool autoShare;
         readonly int instances;
         readonly HttpListener listener = new HttpListener();
@@ -330,6 +425,9 @@ namespace RemoteDesktopHost
             StringBuilder sb = new StringBuilder();
             foreach (byte x in b) sb.Append(x.ToString("x2"));
             this.token = sb.ToString();
+            // Half-received files wait here until they are complete. Anything left over from last time is thrown away.
+            this.incomingDir = Path.Combine(Path.GetDirectoryName(configPath), "incoming");
+            try { if (Directory.Exists(incomingDir)) foreach (string old in Directory.GetFiles(incomingDir, "*.part")) File.Delete(old); } catch { }
         }
 
         public string Url { get { return origin + "/"; } }
@@ -504,6 +602,13 @@ namespace RemoteDesktopHost
                     return;
                 }
 
+                if (req.HttpMethod == "POST" && path.StartsWith("/api/xfer/"))
+                {
+                    if (!Trusted(req)) { ReplyText(res, 403, "Forbidden"); return; }
+                    HandleTransfer(req, res, path);
+                    return;
+                }
+
                 if (req.HttpMethod == "POST" && path == "/api/log")
                 {
                     if (!Trusted(req)) { ReplyText(res, 403, "Forbidden"); return; }
@@ -571,6 +676,102 @@ namespace RemoteDesktopHost
             lock (stateLock) { clients.Remove(me); if (me.Screen <= 1) lastMainGone = DateTime.UtcNow; }
             if (me.Screen > 0) Log(me.Screen == 1 ? "Host window closed." : "Screen " + me.Screen + " window closed.");
             await Broadcast(LiveList(), false);
+        }
+
+        // Query values, always decoded as UTF-8 (file names can contain any language).
+        static string Query(HttpListenerRequest req, string key)
+        {
+            string q = req.Url.Query;
+            if (q.StartsWith("?")) q = q.Substring(1);
+            foreach (string pair in q.Split('&'))
+            {
+                int eq = pair.IndexOf('=');
+                if (eq <= 0 || pair.Substring(0, eq) != key) continue;
+                try { return Uri.UnescapeDataString(pair.Substring(eq + 1)); } catch { return ""; }
+            }
+            return "";
+        }
+
+        // Things the viewer sends over: files for the desktop, or text / a picture for the clipboard.
+        // They arrive in pieces: start, data (many times), finish.
+        void HandleTransfer(HttpListenerRequest req, HttpListenerResponse res, string path)
+        {
+            string id = Query(req, "id");
+            if (!Regex.IsMatch(id, "^[0-9a-f]{8,40}$")) { ReplyText(res, 400, "Bad id"); return; }
+            string part = Path.Combine(incomingDir, id + ".part");
+
+            if (path == "/api/xfer/start")
+            {
+                Directory.CreateDirectory(incomingDir);
+                File.WriteAllBytes(part, new byte[0]);
+                ReplyText(res, 200, "ok");
+                return;
+            }
+            if (path == "/api/xfer/cancel")
+            {
+                try { File.Delete(part); } catch { }
+                ReplyText(res, 200, "ok");
+                return;
+            }
+            if (!File.Exists(part)) { ReplyText(res, 404, "No such transfer"); return; }
+
+            if (path == "/api/xfer/data")
+            {
+                long len = req.ContentLength64;
+                if (len < 0 || len > 16000000) { ReplyText(res, 400, "Bad piece"); return; }
+                long total;
+                using (FileStream fs = new FileStream(part, FileMode.Append, FileAccess.Write))
+                {
+                    req.InputStream.CopyTo(fs);
+                    total = fs.Length;
+                }
+                if (total > MaxFileBytes) { try { File.Delete(part); } catch { } ReplyText(res, 413, "Too big"); return; }
+                ReplyText(res, 200, "ok");
+                return;
+            }
+
+            if (path == "/api/xfer/finish")
+            {
+                string kind = Query(req, "kind");
+                try
+                {
+                    long size = new FileInfo(part).Length;
+                    if (kind == "file")
+                    {
+                        string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                        string dest = Native.UniquePath(desktop, Native.SafeFileName(Query(req, "name")));
+                        File.Move(part, dest);
+                        Native.MarkDownloaded(dest);
+                        Log("Received a file and saved it on the desktop: " + Path.GetFileName(dest) + " (" + size + " bytes)");
+                        ReplyText(res, 200, Path.GetFileName(dest));
+                    }
+                    else if (kind == "clip-text")
+                    {
+                        if (size > MaxClipTextBytes) { ReplyText(res, 413, "Too big"); return; }
+                        bool ok = Native.SetClipboard(File.ReadAllText(part, Encoding.UTF8), null);
+                        if (ok) Log("Clipboard set from the viewer (text).");
+                        ReplyText(res, ok ? 200 : 500, ok ? "ok" : "The clipboard is busy");
+                    }
+                    else if (kind == "clip-image")
+                    {
+                        if (size > MaxClipImageBytes) { ReplyText(res, 413, "Too big"); return; }
+                        bool ok = Native.SetClipboard(null, File.ReadAllBytes(part));
+                        if (ok) Log("Clipboard set from the viewer (picture).");
+                        ReplyText(res, ok ? 200 : 500, ok ? "ok" : "That picture could not be used");
+                    }
+                    else ReplyText(res, 400, "Bad kind");
+                }
+                catch (Exception)
+                {
+                    ReplyText(res, 500, "Could not save it");
+                }
+                finally
+                {
+                    try { if (File.Exists(part)) File.Delete(part); } catch { }
+                }
+                return;
+            }
+            ReplyText(res, 404, "Not found");
         }
 
         static void ReleaseAll(HashSet<int> keys, HashSet<int> buttons)

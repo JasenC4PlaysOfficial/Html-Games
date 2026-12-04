@@ -75,6 +75,28 @@
   .keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .keys .btn { padding: 9px 6px; font-size: 13px; }
   .pop label { margin: 10px 0 4px; }
+  .choice { display: flex; align-items: center; gap: 11px; width: 100%; margin-top: 6px; padding: 9px 11px; text-align: left; font: inherit; color: inherit;
+    background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+  .choice:hover:not(:disabled), .choice:focus-visible { background: #243149; border-color: var(--accent); outline: none; }
+  .choice:disabled { opacity: .5; cursor: default; }
+  .choice kbd { flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; font: 600 13px system-ui, sans-serif;
+    border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; background: var(--bg); color: var(--dim); }
+  .choice > span { min-width: 0; }
+  .choice b { display: block; font-weight: 600; font-size: 14px; }
+  .choice small { display: block; font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
+  #xfers { position: fixed; right: 10px; bottom: 10px; z-index: 22; width: min(320px, calc(100vw - 20px)); display: flex; flex-direction: column; gap: 6px; }
+  .xf { background: rgba(18, 25, 39, .96); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 13px; box-shadow: 0 8px 24px rgba(0, 0, 0, .4); }
+  .xf-top { display: flex; align-items: center; gap: 8px; }
+  .xf-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .xf-x { flex: none; border: 0; background: transparent; color: var(--dim); cursor: pointer; font-size: 17px; line-height: 1; padding: 2px 5px; border-radius: 6px; }
+  .xf-x:hover { background: #243149; color: var(--text); }
+  .xf-bar { height: 4px; border-radius: 2px; background: #243149; margin: 6px 0 4px; overflow: hidden; }
+  .xf-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .15s; }
+  .xf.ok .xf-bar i { background: var(--ok); } .xf.bad .xf-bar i { background: var(--bad); }
+  .xf-msg { font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
+  .xf.bad .xf-msg { color: var(--bad); }
+  #drop-hint { position: fixed; inset: 12px; z-index: 19; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; font-size: 18px; font-weight: 600;
+    border: 2px dashed var(--accent); border-radius: 16px; background: rgba(10, 14, 22, .72); pointer-events: none; }
   #kb { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; font-size: 16px; padding: 0; border: 0; resize: none; }
   #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 50; background: rgba(18, 25, 39, .95); border: 1px solid var(--line);
     border-radius: 10px; padding: 9px 14px; font-size: 14px; max-width: calc(100vw - 24px); pointer-events: none; transition: opacity .25s; }
@@ -145,7 +167,8 @@
     <select id="s-screen" class="hidden" title="Which of the PC's monitors to show"></select>
     <button class="tb" id="b-keys" title="Send special keys"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M7.5 14h9"/></svg>Keys</button>
     <button class="tb" id="b-kb" title="Show the on-screen keyboard (phones and tablets)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14M12 4v16M8.5 20h7"/></svg>Type</button>
-    <button class="tb" id="b-paste" title="Type the text on your clipboard into the PC"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="5" width="12" height="16" rx="2"/><path d="M9.5 5V3.5h5V5M9.5 11h5M9.5 15h5"/></svg>Paste</button>
+    <button class="tb" id="b-paste" title="Paste (Ctrl+V): choose what is copied on this device or on the PC"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="5" width="12" height="16" rx="2"/><path d="M9.5 5V3.5h5V5M9.5 11h5M9.5 15h5"/></svg>Paste</button>
+    <button class="tb" id="b-file" title="Send files from this device to the PC's desktop (or drag them onto the screen)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15.5V4M7.5 8.5L12 4l4.5 4.5M5 15.5V19a1 1 0 001 1h12a1 1 0 001-1v-3.5"/></svg>Send file</button>
     <button class="tb" id="b-more" title="Quality and other settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
     <button class="tb" id="b-sound" title="Sound on or off"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path id="snd-on" d="M15.5 9a4.5 4.5 0 010 6M18 6.5a8 8 0 010 11"/><path id="snd-off" class="hidden" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
     <button class="tb" id="b-full" title="Full screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
@@ -175,6 +198,18 @@
     <textarea id="s-text-in" rows="3" placeholder="Paste or write text here, then press Send"></textarea>
     <div class="btnrow"><button class="btn small primary" id="s-text-send">Send text</button></div>
   </div>
+
+  <div id="pop-paste" class="pop hidden">
+    <h3>Paste from where?</h3>
+    <button type="button" class="choice" id="pp-local"><kbd>1</kbd><span><b>This device</b><small id="pp-local-desc"></small></span></button>
+    <button type="button" class="choice" id="pp-remote"><kbd>2</kbd><span><b>The PC</b><small>Whatever is already copied on the PC</small></span></button>
+    <button type="button" class="choice hidden" id="pp-files"><kbd>3</kbd><span><b>Send as files</b><small id="pp-files-desc"></small></span></button>
+    <p class="note" style="margin:10px 0 0">Click one or press its number. Ctrl+V again pastes from the PC. Esc cancels.</p>
+  </div>
+
+  <div id="xfers" class="hidden"></div>
+  <div id="drop-hint" class="hidden">Drop to send to the PC's desktop</div>
+  <input type="file" id="file-in" multiple class="hidden" tabindex="-1">
 
   <textarea id="kb" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" aria-label="Keyboard input"></textarea>
 </div>
@@ -370,6 +405,7 @@ function vShow(which) {
 
 function vCleanup(keepView) {
   V.gen++;
+  vTransferAbortAll();
   clearTimeout(V.connTimer); clearInterval(V.pingTimer); clearTimeout(V.retryTimer);
   const peer = V.peer, conn = V.conn, wasAuthed = V.authed;
   V.peer = null; V.conn = null; V.call = null; V.pendingCall = null; V.authed = false; V.sentAuth = false; V.info = null;
@@ -495,6 +531,7 @@ async function vOnData(conn, d) {
   }
   if (d.t === 'pp' && typeof d.ts === 'number') { V.lastPong = performance.now(); vRenderStat(Math.max(0, Math.round(performance.now() - d.ts))); }
   else if (d.t === 'info' && d.info) { V.info = d.info; vRenderInfo(); }
+  else if (d.t === 'xr' && typeof d.id === 'string') vTransferReply(d);
   else if (d.t === 'bye') { vLost(d.reason === 'replaced' ? 'Another device connected to the PC, so this one was disconnected.' : 'The PC ended the session.', true); }
 }
 const vWait = s => { s = Math.max(1, Number(s) || 60); return s >= 120 ? Math.round(s / 60) + ' minutes' : s + ' seconds'; };
@@ -643,6 +680,226 @@ function queueFlush() {
 }
 function flushMoveNow() { if (pendMove) { vSend({ t: 'm', x: pendMove.x, y: pendMove.y }); pendMove = null; } }
 
+/* ---------- sending things to the PC: clipboard contents and files ---------- */
+// Everything goes over the same encrypted channel as the mouse and keyboard, cut into small pieces.
+const X = { waiting: {}, queue: Promise.resolve() };
+const P = { open: false, local: null, timer: 0, eat: '' };   // the "paste from where?" chooser
+const MAX_FILE = 2147483648;
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || '');
+
+function b64bytes(u8) {
+  let bin = '';
+  for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+const niceSize = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
+
+// Typed text goes as key presses; long text is split so no single message gets too big.
+function vTypeText(text) {
+  let i = 0;
+  while (i < text.length) {
+    let end = Math.min(text.length, i + 2000);
+    const c = text.charCodeAt(end - 1);
+    if (end < text.length && c >= 0xD800 && c <= 0xDBFF) end--;   // never cut an emoji in half
+    vSend({ t: 't', s: text.slice(i, end) });
+    i = end;
+  }
+}
+
+// kind: 'file' (lands on the PC's desktop), 'clip-text' or 'clip-image' (lands on the PC's clipboard).
+async function vTransfer(kind, blob, name, paste, onProgress, isCancelled) {
+  const conn = V.conn, gen = V.gen, id = randHex(12);
+  if (!V.authed || !conn || !conn.open) throw new Error('Not connected.');
+  const w = X.waiting[id] = { early: false, res: null, rej: null };
+  const result = new Promise((res, rej) => { w.res = res; w.rej = rej; });
+  result.catch(() => {});
+  try {
+    conn.send({ t: 'xs', id, kind, name: name || '', size: blob.size, paste: paste ? 1 : 0 });
+    const PIECE = 11000, READ = PIECE * 64;
+    let off = 0;
+    while (off < blob.size && !w.early) {
+      let big;
+      try { big = new Uint8Array(await blob.slice(off, off + READ).arrayBuffer()); }
+      catch (e) { throw new Error('This device could not read it. (A folder has to be zipped first.)'); }
+      if (!big.length) throw new Error('This device could not read it.');
+      for (let p = 0; p < big.length && !w.early; p += PIECE) {
+        if (gen !== V.gen) throw new Error('Disconnected.');
+        if (isCancelled && isCancelled()) throw new Error('Cancelled.');
+        const piece = big.subarray(p, p + PIECE);
+        conn.send({ t: 'xd', id, d: b64bytes(piece) });
+        if (onProgress) onProgress(Math.min(1, (off + p + piece.length) / blob.size));
+        // Don't flood the connection: the mouse and keyboard share it.
+        const dc = conn.dataChannel;
+        while (gen === V.gen && ((dc && dc.bufferedAmount > 98304) || (conn.bufferSize || 0) > 8)) await sleep(10);
+      }
+      off += big.length;
+    }
+    if (gen !== V.gen) throw new Error('Disconnected.');
+    if (!w.early) conn.send({ t: 'xe', id });
+    return await Promise.race([result, sleep(180000).then(() => { throw new Error('The PC did not answer.'); })]);
+  } catch (e) {
+    // Tell the PC to throw away whatever part of it already arrived.
+    if (!w.early && gen === V.gen) { try { conn.send({ t: 'xc', id }); } catch (e2) { /* connection has gone */ } }
+    throw e;
+  } finally { delete X.waiting[id]; }
+}
+// The PC's clipboard understands PNG, JPEG, GIF and BMP. Anything else (WebP, SVG...) is redrawn as PNG first.
+async function clipPicture(blob) {
+  if (/^image\/(png|jpeg|gif|bmp)$/.test(blob.type)) return blob;
+  try {
+    const bmp = await createImageBitmap(blob), c = document.createElement('canvas');
+    c.width = bmp.width; c.height = bmp.height;
+    c.getContext('2d').drawImage(bmp, 0, 0);
+    const png = await new Promise(res => c.toBlob(res, 'image/png'));
+    return png || blob;
+  } catch (e) { return blob; }
+}
+function vTransferReply(d) {
+  const w = X.waiting[d.id];
+  if (!w) return;
+  w.early = true;
+  if (d.ok) w.res(d); else w.rej(new Error(typeof d.msg === 'string' && d.msg ? d.msg.slice(0, 200) : 'The PC refused it.'));
+}
+function vTransferAbortAll() {
+  Object.keys(X.waiting).forEach(id => { const w = X.waiting[id]; w.early = true; w.rej(new Error('Disconnected.')); });
+}
+
+/* ----- files -> the PC's desktop ----- */
+function xferRow(file) {
+  const box = $('xfers'), el = document.createElement('div');
+  el.className = 'xf';
+  const top = document.createElement('div'); top.className = 'xf-top';
+  const nm = document.createElement('span'); nm.className = 'xf-name'; nm.textContent = file.name;
+  const x = document.createElement('button'); x.type = 'button'; x.className = 'xf-x'; x.textContent = '×'; x.title = 'Cancel';
+  const bar = document.createElement('div'); bar.className = 'xf-bar'; const fill = document.createElement('i'); bar.appendChild(fill);
+  const msg = document.createElement('div'); msg.className = 'xf-msg'; msg.textContent = 'Waiting… (' + niceSize(file.size) + ')';
+  top.append(nm, x); el.append(top, bar, msg); box.appendChild(el); show(box, true);
+  const row = {
+    cancelled: false, done: false,
+    set(text, frac) { msg.textContent = text; fill.style.width = Math.round(frac * 100) + '%'; },
+    finish(text, ok) {
+      row.done = true; msg.textContent = text; el.classList.add(ok ? 'ok' : 'bad'); fill.style.width = ok ? '100%' : fill.style.width; x.title = 'Dismiss';
+      setTimeout(remove, ok ? 7000 : 15000);
+    }
+  };
+  const remove = () => { el.remove(); if (!box.children.length) show(box, false); };
+  x.addEventListener('click', () => { if (row.done) remove(); else { row.cancelled = true; msg.textContent = 'Cancelling…'; } $('stage').focus(); });
+  return row;
+}
+function vSendFiles(files) {
+  const list = Array.from(files || []);
+  if (!list.length) return;
+  if (!sessionOn()) return toast('Connect to the PC first');
+  list.forEach(file => {
+    const row = xferRow(file);
+    if (file.size > MAX_FILE) return row.finish('Too big to send (the limit is 2 GB)', false);
+    X.queue = X.queue.then(async () => {
+      if (row.cancelled) return row.finish('Cancelled', false);
+      row.set('Sending… 0%', 0);
+      try {
+        const r = await vTransfer('file', file, file.name, false, p => row.set('Sending… ' + Math.round(p * 100) + '%', p), () => row.cancelled);
+        row.finish('On the PC\'s desktop as “' + (r.name || file.name) + '”', true);
+      } catch (e) { row.finish((e && e.message) || 'Could not send it', false); }
+    });
+  });
+}
+
+/* ----- Ctrl+V: paste from this device, or from the PC? ----- */
+function clipFromEvent(cd) {
+  const out = { text: '', image: null, files: [] };
+  if (!cd) return out;
+  try { out.text = cd.getData('text/plain') || ''; } catch (e) { /* ignore */ }
+  Array.from(cd.files || []).forEach(f => {
+    if (f.type.indexOf('image/') === 0 && !out.image) out.image = f;
+    out.files.push(f);
+  });
+  // A screenshot or a copied picture arrives as one file called "image.png": that is a picture, not a file somebody picked.
+  if (out.files.length === 1 && out.image && /^image\.\w+$/i.test(out.image.name)) out.files = [];
+  return out;
+}
+async function clipFromApi() {
+  const out = { text: '', image: null, files: [] };
+  try {
+    if (navigator.clipboard && navigator.clipboard.read) {
+      const items = await navigator.clipboard.read();
+      for (const it of items) {
+        const img = it.types.find(t => t.indexOf('image/') === 0);
+        if (it.types.includes('text/plain') && !out.text) out.text = await (await it.getType('text/plain')).text();
+        if (img && !out.image) out.image = await it.getType(img);
+      }
+      return out;
+    }
+  } catch (e) { /* fall back to text only */ }
+  try { out.text = await navigator.clipboard.readText(); return out; } catch (e) { return null; }
+}
+function pasteRender() {
+  const l = P.local, btn = $('pp-local'), desc = $('pp-local-desc'), fb = $('pp-files');
+  let text, can = true;
+  if (!l) text = 'Whatever is copied on this device';
+  else if (l.text) {
+    const one = l.text.replace(/\s+/g, ' ').trim();
+    text = 'Text: “' + (one.length > 70 ? one.slice(0, 70) + '…' : one) + '” (' + l.text.length + ' characters)';
+  } else if (l.image) text = 'A picture (' + niceSize(l.image.size) + ')';
+  else { text = l.files.length ? 'No text or picture copied here' : 'Nothing is copied on this device'; can = false; }
+  desc.textContent = text; btn.disabled = !can;
+  const nf = l ? l.files.length : 0;
+  show(fb, nf > 0);
+  if (nf) $('pp-files-desc').textContent = (nf === 1 ? '“' + l.files[0].name + '”' : nf + ' files') + ' → the PC\'s desktop';
+}
+function pasteOpen(local) {
+  clearTimeout(P.timer);
+  if (!sessionOn()) return;
+  vClosePops();
+  P.open = true; P.local = local;
+  pasteRender();
+  show($('pop-paste'), true); $('b-paste').classList.add('on');
+}
+function pasteClose() {
+  clearTimeout(P.timer);
+  P.open = false;
+  show($('pop-paste'), false); $('b-paste').classList.remove('on');
+}
+// Ctrl+V was pressed. The browser will hand over this device's clipboard in a moment (a "paste" event);
+// if it doesn't, open the chooser anyway and read the clipboard when the choice is made.
+function pasteArm() {
+  // Let go of Ctrl on the PC while the chooser is up. (On a Mac it was the Command key, which the PC sees as the
+  // Windows key: tap a do-nothing key first so letting go of it doesn't open the Start menu.)
+  if (IS_MAC) { vSend({ t: 'k', vk: 232, d: 1, e: 0 }); vSend({ t: 'k', vk: 232, d: 0, e: 0 }); }
+  vSend({ t: 'r' });
+  clearTimeout(P.timer);
+  P.timer = setTimeout(() => pasteOpen(null), 350);
+}
+async function pasteLocal() {
+  let local = P.local;
+  pasteClose(); $('stage').focus();
+  try {
+    if (!local) local = await clipFromApi();
+    if (!local) {
+      // The browser would not hand over the clipboard: offer the text box instead.
+      vClosePops(); show($('pop-more'), true); $('b-more').classList.add('on'); $('s-text-in').focus();
+      return toast('This browser kept the clipboard private. Paste into the box and press Send text, or click the screen and press Ctrl+V.', 6000);
+    }
+    if (local.text) {
+      toast('Pasting text from this device…', 60000);
+      await vTransfer('clip-text', new Blob([local.text], { type: 'text/plain' }), '', true);
+      toast('Pasted from this device');
+    } else if (local.image) {
+      toast('Sending the picture (' + niceSize(local.image.size) + ')…', 60000);
+      await vTransfer('clip-image', await clipPicture(local.image), '', true);
+      toast('Picture pasted from this device');
+    } else toast('Nothing is copied on this device');
+  } catch (e) { toast('Could not paste: ' + ((e && e.message) || 'something went wrong'), 5000); }
+}
+function pasteRemote() {
+  pasteClose(); $('stage').focus();
+  sendCombo(['ControlLeft', 'KeyV']);
+}
+function pasteFiles() {
+  const l = P.local;
+  pasteClose(); $('stage').focus();
+  if (l && l.files.length) vSendFiles(l.files);
+}
+
 function vInitInput() {
   const stage = $('stage');
 
@@ -732,16 +989,45 @@ function vInitInput() {
 
   // ---- keyboard ----
   const typingInUi = () => { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
+  // The paste shortcut follows the letter the key types (so it is right on Dvorak and the like), and the key's
+  // position when the layout has no Latin letters at all.
+  const isV = e => { const k = e.key || ''; return k.toLowerCase() === 'v' || (e.code === 'KeyV' && !/^[a-z]$/i.test(k)); };
+  const pasteKey = e => isV(e) && !e.altKey && !e.shiftKey && (IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey);
   window.addEventListener('keydown', e => {
     if (!sessionOn() || typingInUi()) return;
+    if (P.open) {
+      // The chooser is up: keys pick an answer and nothing goes to the PC.
+      e.preventDefault(); e.stopPropagation();
+      if (e.repeat) return;
+      P.eat = e.code;            // this key press answers the chooser; its release is not for the PC either
+      if (e.code === 'Escape') { pasteClose(); stage.focus(); }
+      else if (e.code === 'Digit1' || e.code === 'Numpad1') { if (!$('pp-local').disabled) pasteLocal(); }
+      else if (e.code === 'Digit2' || e.code === 'Numpad2' || pasteKey(e)) pasteRemote();
+      else if ((e.code === 'Digit3' || e.code === 'Numpad3') && !$('pp-files').classList.contains('hidden')) pasteFiles();
+      return;
+    }
+    if (pasteKey(e)) {
+      // Leave this one to the browser: it answers with a "paste" event that carries this device's clipboard.
+      e.stopPropagation();
+      if (!e.repeat) pasteArm();
+      return;
+    }
     e.preventDefault(); e.stopPropagation();
+    if (P.eat === e.code) P.eat = '';
     sendKey(e.code, true);
   }, true);
   window.addEventListener('keyup', e => {
     if (!sessionOn() || typingInUi()) return;
     e.preventDefault(); e.stopPropagation();
+    if (P.eat && P.eat === e.code) { P.eat = ''; return; }
+    if (P.open) return;
     sendKey(e.code, false);
   }, true);
+  document.addEventListener('paste', e => {
+    if (!sessionOn() || typingInUi()) return;
+    e.preventDefault();
+    pasteOpen(clipFromEvent(e.clipboardData));
+  });
   const releaseAll = () => { if (sessionOn()) vSend({ t: 'r' }); };
   window.addEventListener('blur', releaseAll);
   document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
@@ -782,17 +1068,30 @@ function vInitInput() {
   };
   $('b-keys').addEventListener('click', () => togglePop('pop-keys', 'b-keys'));
   $('b-more').addEventListener('click', () => togglePop('pop-more', 'b-more'));
-  $('b-paste').addEventListener('click', async () => {
-    vClosePops();
-    let text = '';
-    try { text = await navigator.clipboard.readText(); } catch (e) { text = ''; }
-    if (text) { vSend({ t: 't', s: text.slice(0, 5000) }); toast('Typed ' + Math.min(text.length, 5000) + ' characters on the PC'); stage.focus(); }
-    else { togglePop('pop-more', 'b-more'); $('s-text-in').focus(); toast('Paste your text into the box, then press Send text'); }
-  });
+  $('b-paste').addEventListener('click', () => { if (P.open) pasteClose(); else pasteOpen(null); stage.focus(); });
+  $('pp-local').addEventListener('click', pasteLocal);
+  $('pp-remote').addEventListener('click', pasteRemote);
+  $('pp-files').addEventListener('click', pasteFiles);
   $('s-text-send').addEventListener('click', () => {
     const t = $('s-text-in').value;
-    if (t) { vSend({ t: 't', s: t.slice(0, 5000) }); $('s-text-in').value = ''; toast('Sent'); }
+    if (t) { vTypeText(t.slice(0, 20000)); $('s-text-in').value = ''; toast('Sent'); }
     vClosePops(); stage.focus();
+  });
+
+  // ---- sending files: the toolbar button, or drag them onto the screen ----
+  $('b-file').addEventListener('click', () => { vClosePops(); $('file-in').click(); });
+  $('file-in').addEventListener('change', e => { vSendFiles(e.target.files); e.target.value = ''; stage.focus(); });
+  const sess = $('view-session'), hint = $('drop-hint');
+  const dragHasFiles = e => !!e.dataTransfer && Array.from(e.dataTransfer.types || []).indexOf('Files') >= 0;
+  let dragDepth = 0;
+  sess.addEventListener('dragenter', e => { if (!dragHasFiles(e) || !sessionOn()) return; e.preventDefault(); dragDepth++; show(hint, true); });
+  sess.addEventListener('dragover', e => { if (!dragHasFiles(e) || !sessionOn()) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+  sess.addEventListener('dragleave', e => { if (!dragHasFiles(e)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) show(hint, false); });
+  sess.addEventListener('drop', e => {
+    if (!dragHasFiles(e)) return;
+    e.preventDefault(); dragDepth = 0; show(hint, false);
+    if (sessionOn()) vSendFiles(e.dataTransfer.files);
+    stage.focus();
   });
   $('s-quality').addEventListener('change', e => { vSend({ t: 'q', q: e.target.value }); stage.focus(); });
   $('s-screen').addEventListener('change', e => { const k = Number(e.target.value); e.target.blur(); stage.focus(); vSwitch(k); });
@@ -815,6 +1114,7 @@ function vInitInput() {
 function vClosePops() {
   ['pop-keys', 'pop-more'].forEach(id => show($(id), false));
   ['b-keys', 'b-more'].forEach(id => $(id).classList.remove('on'));
+  if (P.open) pasteClose();
 }
 
 function viewerInit() {
@@ -842,7 +1142,7 @@ const MAIN = SCREEN === 1;
 const H = { cfg: null, peer: null, cert: null, peerState: 'starting', backoff: 2000, restartTimer: 0, started: false,
   ws: null, wsOk: false, wsFails: 0, dead: false, monitors: [], calWait: null, live: [],
   cap: null, audio: null, monByLabel: {}, capLogged: false, autoFailed: false, idleSince: Date.now(),
-  viewer: null, fails: 0, lockUntil: 0, quality: 'high', sharing: false };
+  viewer: null, fails: 0, lockUntil: 0, quality: 'high', sharing: false, xfers: {} };
 const MARKERS = [[255, 0, 255], [0, 255, 255], [255, 255, 0], [255, 128, 0], [0, 128, 255], [128, 255, 0]];
 const autoMode = () => !!HOST.auto && !H.autoFailed;
 
@@ -1122,6 +1422,10 @@ async function hOnData(s, d) {
     case 'r': hWsSend('r'); break;
     case 'q': if (typeof d.q === 'string' && QUALITY[d.q]) { H.quality = d.q; hApplyQuality(); hPushInfo(); } break;
     case 'mon': { const i = int(d.i, 0, H.monitors.length - 1), cap = H.cap; if (i !== null && cap) { cap.mon = i; cap.fixed = true; H.monByLabel[cap.label] = i; hRender(); hPushInfo(); } break; }
+    case 'xs': hXferStart(s, d); break;
+    case 'xd': hXferData(d); break;
+    case 'xe': hXferEnd(d, false); break;
+    case 'xc': hXferEnd(d, true); break;
     case 'bye': hDropViewer('Viewer disconnected.'); break;
   }
 }
@@ -1129,6 +1433,85 @@ function b64utf8(str) {
   const bytes = enc.encode(str); let bin = '';
   for (let i = 0; i < bytes.length; i += 4096) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 4096));
   return btoa(bin);
+}
+
+/* ---------- things the viewer sends: files for the desktop, text or a picture for the clipboard ---------- */
+const XKINDS = { 'file': 2147483648, 'clip-text': 8000000, 'clip-image': 64000000 };
+function hXferReply(x, ok, msg, name) {
+  if (x.reported) return;
+  x.reported = true;
+  delete H.xfers[x.id];
+  try { x.conn.send({ t: 'xr', id: x.id, ok: !!ok, msg: msg || '', name: name || '' }); } catch (e) { /* viewer has gone */ }
+}
+function hXferStart(s, d) {
+  if (typeof d.id !== 'string' || !/^[0-9a-f]{8,40}$/.test(d.id) || H.xfers[d.id]) return;
+  const x = { id: d.id, conn: s.conn, kind: d.kind, name: typeof d.name === 'string' ? d.name.slice(0, 300) : '', size: d.size, got: 0,
+    paste: !!d.paste, buf: [], started: false, ended: false, done: false, failed: '', pumping: false, reported: false };
+  if (H.cfg.viewOnly) return hXferReply(x, false, 'The PC is set to view only.');
+  if (!H.wsOk) return hXferReply(x, false, 'The helper on the PC is not running.');
+  if (!Object.prototype.hasOwnProperty.call(XKINDS, d.kind)) return hXferReply(x, false, 'The PC does not know what that is.');
+  if (typeof d.size !== 'number' || !isFinite(d.size) || d.size < 0 || d.size > XKINDS[d.kind]) return hXferReply(x, false, 'That is too big.');
+  if (Object.keys(H.xfers).length >= 4) return hXferReply(x, false, 'Too many things are being sent at once.');
+  H.xfers[x.id] = x;
+  hXferPump(x);
+}
+function hXferData(d) {
+  const x = typeof d.id === 'string' ? H.xfers[d.id] : null;
+  if (!x || x.failed || x.ended || typeof d.d !== 'string' || d.d.length > 24000) return;
+  let bytes;
+  try { const bin = atob(d.d); bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); }
+  catch (e) { x.failed = 'The data arrived damaged.'; return hXferPump(x); }
+  x.got += bytes.length;
+  if (x.got > x.size) { x.failed = 'More data arrived than was announced.'; return hXferPump(x); }
+  x.buf.push(bytes);
+  hXferPump(x);
+}
+function hXferEnd(d, cancelled) {
+  const x = typeof d.id === 'string' ? H.xfers[d.id] : null;
+  if (!x) return;
+  if (cancelled) x.failed = 'Cancelled.';
+  else if (x.got !== x.size) x.failed = 'Part of it went missing on the way.';
+  x.ended = true;
+  hXferPump(x);
+}
+// Writes the pieces to the helper one after another, then finishes. Only one of these runs per transfer at a time.
+async function hXferPump(x) {
+  if (x.pumping) return;
+  x.pumping = true;
+  try {
+    if (!x.started && !x.failed) {
+      const r = await hPost('/api/xfer/start?id=' + x.id, '');
+      if (!r.ok) throw new Error('start');
+      x.started = true;
+    }
+    while (x.buf.length && !x.failed) {
+      const take = []; let n = 0;
+      while (x.buf.length && n < 2000000) { const b = x.buf.shift(); take.push(b); n += b.length; }
+      const r = await hPost('/api/xfer/data?id=' + x.id, new Blob(take));
+      if (!r.ok) throw new Error('write');
+    }
+    if (x.ended && !x.failed && !x.done && !x.buf.length) {
+      x.done = true;
+      const r = await hPost('/api/xfer/finish?id=' + x.id + '&kind=' + x.kind + (x.kind === 'file' ? '&name=' + encodeURIComponent(x.name) : ''), '');
+      const text = (await r.text()).slice(0, 200);
+      if (!r.ok) { x.failed = text && text.length < 80 ? text + '.' : 'The PC could not save it.'; }
+      else if (x.kind === 'file') { hLog('Received “' + text + '” and saved it on the desktop.', true); hXferReply(x, true, '', text); }
+      else {
+        // It is on the PC's clipboard now; press Ctrl+V there if that was asked for.
+        if (x.paste && !H.cfg.viewOnly) { await sleep(80); hWsSend('k 162 1 0\nk 86 1 0\nk 86 0 0\nk 162 0 0'); }
+        hXferReply(x, true);
+      }
+    }
+  } catch (e) { x.failed = x.failed || 'The PC could not save it.'; }
+  x.pumping = false;
+  if (x.failed) {
+    x.buf = [];
+    if (x.started && !x.done) hPost('/api/xfer/cancel?id=' + x.id, '').catch(() => {});
+    hXferReply(x, false, x.failed);
+  } else if (!x.reported && (x.buf.length || (x.ended && !x.done))) hXferPump(x);
+}
+function hXferDropAll() {
+  Object.keys(H.xfers).forEach(id => { const x = H.xfers[id]; x.failed = 'Disconnected.'; x.reported = true; delete H.xfers[id]; hPost('/api/xfer/cancel?id=' + id, '').catch(() => {}); });
 }
 
 function hInfo() {
@@ -1145,6 +1528,7 @@ function hDropViewer(why) {
   if (!v) return;
   H.viewer = null; H.idleSince = Date.now();
   hWsSend('r');
+  hXferDropAll();
   try { if (v.call) v.call.close(); } catch (e) { /* ignore */ }
   try { v.conn.close(); } catch (e) { /* ignore */ }
   if (why) hLog(why);

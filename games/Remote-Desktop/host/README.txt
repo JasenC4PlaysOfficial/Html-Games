@@ -27,6 +27,21 @@ press Connect. With more than one monitor, a "Screen 1 / Screen 2" box appears
 in the toolbar - pick any monitor there. Nobody has to touch the PC.
 
 
+PASTE AND FILES
+---------------
+* Press Ctrl+V while connected (or the Paste button) and a small box asks
+  where to paste from:
+    1  This device - the text or picture you copied on the device in your
+       hands is put on the PC's clipboard and pasted there.
+    2  The PC      - a normal Ctrl+V on the PC, with whatever the PC copied.
+  Press 1 or 2, or click one. Ctrl+V a second time also means "the PC".
+* "Send file" in the toolbar sends files to the PC's desktop. You can also
+  drag files onto the picture, or copy files and press Ctrl+V, then 3.
+  Up to 2 GB each. A file never replaces one with the same name - it is
+  saved as "name (2)" instead. Folders have to be zipped first.
+* Both are switched off while "View only" is ticked on the PC.
+
+
 THE FILES
 ---------
 Start-Host.bat             Starts the host. Shares every monitor by itself.
@@ -63,7 +78,8 @@ GOOD TO KNOW
 
 SAFETY
 ------
-* Anyone with BOTH the Host ID and the password can see and control this PC.
+* Anyone with BOTH the Host ID and the password can see and control this PC,
+  and put files on its desktop.
   A simple Host ID is easy to guess, so the password is what protects you.
   Use a long one ("Suggest" makes a good one) and don't share it.
 * The picture and your key presses go straight between the two browsers,
@@ -72,5 +88,7 @@ SAFETY
 * Your password is not stored anywhere. A scrambled version is kept on this PC
   in %LOCALAPPDATA%\RemoteDesktopHost. Delete that folder to reset everything.
 * Tick "View only" in the host window to let someone watch without control.
+* Files you send are marked the way downloads are, so Windows still shows
+  its usual warning before running a program that arrived this way.
 * The helper only listens on this PC itself (127.0.0.1). It opens no ports to
   your network or the internet.
