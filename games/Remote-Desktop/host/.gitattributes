@@ -1,0 +1,3 @@
+# Keep Windows line endings in the scripts exactly as written, wherever they are downloaded from.
+*.bat -text
+*.ps1 -text

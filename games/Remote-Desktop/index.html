@@ -1,0 +1,1370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Remote Desktop</title>
+<style>
+  :root {
+    --bg: #0a0e16; --panel: #121927; --panel2: #18212f; --line: #253146; --text: #e8eef8; --dim: #8f9db3;
+    --accent: #4f8cff; --accent2: #3a6fe0; --ok: #35c98a; --warn: #f2b23e; --bad: #f0616d;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+  body { overflow: hidden; }
+  .hidden { display: none !important; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  .page { height: 100%; overflow: auto; display: flex; align-items: flex-start; justify-content: center; padding: 28px 16px; }
+  .card { width: 100%; max-width: 460px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 26px; margin: auto 0; }
+  .card.wide { max-width: 600px; }
+  .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+  .brand svg { width: 38px; height: 38px; flex: none; }
+  h1 { font-size: 21px; margin: 0; font-weight: 650; letter-spacing: -.01em; }
+  h2 { font-size: 13px; margin: 22px 0 8px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; }
+  p { margin: 6px 0; }
+  .sub { color: var(--dim); margin: 0 0 18px; }
+  label { display: block; font-size: 13px; color: var(--dim); margin: 14px 0 6px; }
+  input[type=text], input[type=password], textarea, select {
+    width: 100%; background: #0d131e; border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; outline: none; }
+  input:focus, textarea:focus, select:focus { border-color: var(--accent); }
+  input.mono, .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .02em; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--line); background: var(--panel2);
+    border-radius: 10px; padding: 10px 14px; cursor: pointer; user-select: none; white-space: nowrap; }
+  .btn:hover { border-color: #37486a; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .btn.primary:hover { background: var(--accent2); }
+  .btn.danger { color: var(--bad); }
+  .btn.block { width: 100%; padding: 12px 14px; margin-top: 18px; }
+  .btn.small { padding: 6px 10px; font-size: 13px; border-radius: 8px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row > input { flex: 1; min-width: 0; }
+  .status { margin-top: 14px; min-height: 22px; font-size: 14px; color: var(--dim); display: flex; gap: 8px; align-items: center; }
+  .status.err { color: var(--bad); }
+  .spin { width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; flex: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  details { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 14px; }
+  summary { cursor: pointer; color: var(--dim); font-size: 14px; }
+  details ol { margin: 10px 0 0; padding-left: 20px; color: var(--dim); font-size: 14px; }
+  details li { margin: 6px 0; }
+  code { background: #0d131e; border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; font-size: 13px; color: var(--text); }
+  .note { font-size: 13px; color: var(--dim); }
+  .warnbox { border: 1px solid #5a4a22; background: #231d0f; color: #f3d48a; border-radius: 10px; padding: 10px 12px; font-size: 13px; margin-top: 14px; }
+
+  /* ---------- viewer session ---------- */
+  #view-session { position: fixed; inset: 0; background: #000; }
+  #stage { position: absolute; inset: 0; outline: none; touch-action: none; overflow: hidden;
+    cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9'%3E%3Ccircle cx='4.5' cy='4.5' r='3' fill='white' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E") 4 4, crosshair; }
+  #screen { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; pointer-events: none; }
+  #stage-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; color: var(--dim); pointer-events: none; }
+  #bar { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: center;
+    max-width: calc(100vw - 16px); background: rgba(18, 25, 39, .92); border: 1px solid var(--line); border-radius: 12px; padding: 5px; backdrop-filter: blur(8px); }
+  #bar.min > *:not(#bar-toggle) { display: none; }
+  #bar .tb { border: 0; background: transparent; border-radius: 8px; padding: 7px 9px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+  #bar .tb:hover, #bar .tb.on { background: #243149; }
+  #bar .tb svg { width: 17px; height: 17px; flex: none; }
+  #bar select { width: auto; padding: 6px 8px; border-radius: 8px; font-size: 13px; }
+  #stat { display: inline-flex; align-items: center; gap: 7px; padding: 0 9px 0 7px; font-size: 13px; color: var(--dim); white-space: nowrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
+  .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); } .dot.idle { background: #55627a; }
+  .badge { font-size: 12px; border: 1px solid #5a4a22; color: #f3d48a; background: #231d0f; border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+  .pop { position: fixed; top: 58px; left: 50%; transform: translateX(-50%); z-index: 21; width: min(360px, calc(100vw - 16px));
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; box-shadow: 0 12px 40px rgba(0, 0, 0, .5); }
+  .pop h3 { margin: 0 0 8px; font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+  .keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .keys .btn { padding: 9px 6px; font-size: 13px; }
+  .pop label { margin: 10px 0 4px; }
+  #kb { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; font-size: 16px; padding: 0; border: 0; resize: none; }
+  #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 50; background: rgba(18, 25, 39, .95); border: 1px solid var(--line);
+    border-radius: 10px; padding: 9px 14px; font-size: 14px; max-width: calc(100vw - 24px); pointer-events: none; transition: opacity .25s; }
+
+  /* ---------- host ---------- */
+  .chips { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
+  .chip { display: flex; align-items: center; gap: 9px; background: #0d131e; border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; font-size: 13px; min-width: 0; }
+  .chip > span:last-child { min-width: 0; }
+  .chip b { font-weight: 600; display: block; }
+  .chip span span { color: var(--dim); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .idbox { display: flex; align-items: center; gap: 8px; background: #0d131e; border: 1px solid var(--line); border-radius: 10px; padding: 8px 8px 8px 14px; }
+  .idbox .mono { flex: 1; font-size: 18px; min-width: 0; overflow: hidden; text-overflow: ellipsis; user-select: all; }
+  .screens { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+  .scr { background: #0d131e; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .scr video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000; }
+  .scr .meta { padding: 8px 10px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+  .scr .meta select { padding: 6px 8px; font-size: 13px; border-radius: 8px; }
+  .toggle { display: flex; align-items: center; gap: 10px; margin-top: 12px; cursor: pointer; font-size: 14px; color: var(--text); }
+  .toggle input { width: 18px; height: 18px; accent-color: var(--accent); }
+  #h-log { background: #0d131e; border: 1px solid var(--line); border-radius: 10px; padding: 8px 11px; font-size: 12.5px; color: var(--dim); max-height: 150px; overflow: auto; }
+  #h-log div { padding: 1px 0; }
+  .btnrow { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  @media (max-width: 520px) { .chips { grid-template-columns: 1fr; } .card { padding: 20px; } }
+</style>
+</head>
+<body>
+
+<!-- ================= VIEWER: connect ================= -->
+<div id="view-connect" class="page hidden">
+  <div class="card">
+    <div class="brand">
+      <svg viewBox="0 0 48 48" fill="none"><rect x="4" y="7" width="40" height="27" rx="4" fill="#16233b" stroke="#4f8cff" stroke-width="2.5"/><path d="M17 42h14M24 34v8" stroke="#4f8cff" stroke-width="2.5" stroke-linecap="round"/><path d="M21 14l10 7.5-5 .7 2.6 5-2.2 1.1-2.6-5-3.3 3.6z" fill="#fff"/></svg>
+      <h1>Remote Desktop</h1>
+    </div>
+    <p class="sub">See and control your PC from this browser.</p>
+    <form id="c-form" autocomplete="off">
+      <label for="c-id">Host ID</label>
+      <input id="c-id" class="mono" type="text" placeholder="For example JasensPC" maxlength="40" autocapitalize="none" autocorrect="off" spellcheck="false">
+      <label for="c-pw">Password</label>
+      <input id="c-pw" type="password" placeholder="The password you set on your PC" autocomplete="off">
+      <button id="c-go" class="btn primary block" type="submit">Connect</button>
+    </form>
+    <div id="c-status" class="status"></div>
+    <details>
+      <summary>First time? Set up your PC</summary>
+      <ol>
+        <li>On the PC you want to control, get this game's <code>Remote-Desktop</code> folder from the GitHub repo (it's in <code>games</code>).</li>
+        <li>Open the <code>host</code> folder and run <code>Start-Host.bat</code>.</li>
+        <li>Choose a <b>Host ID</b> (a name for the PC, like JasensPC) and a password.</li>
+        <li>Leave the windows it opens running (minimised is fine). Every monitor is shared automatically.</li>
+        <li>Back here, type the Host ID and password and press Connect.</li>
+      </ol>
+      <p class="note">The PC has to be on, awake and unlocked. The picture goes straight from your PC to this browser, encrypted.</p>
+    </details>
+  </div>
+</div>
+
+<!-- ================= VIEWER: session ================= -->
+<div id="view-session" class="hidden">
+  <div id="stage" tabindex="0">
+    <video id="screen" autoplay playsinline></video>
+    <div id="stage-msg">Waiting for the screen…</div>
+  </div>
+  <div id="bar">
+    <button class="tb" id="bar-toggle" title="Hide or show the toolbar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <span id="stat"><span class="dot" id="s-dot"></span><span id="s-text">Connecting</span></span>
+    <span class="badge hidden" id="s-badge"></span>
+    <select id="s-screen" class="hidden" title="Which of the PC's monitors to show"></select>
+    <button class="tb" id="b-keys" title="Send special keys"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M7.5 14h9"/></svg>Keys</button>
+    <button class="tb" id="b-kb" title="Show the on-screen keyboard (phones and tablets)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14M12 4v16M8.5 20h7"/></svg>Type</button>
+    <button class="tb" id="b-paste" title="Type the text on your clipboard into the PC"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="5" width="12" height="16" rx="2"/><path d="M9.5 5V3.5h5V5M9.5 11h5M9.5 15h5"/></svg>Paste</button>
+    <button class="tb" id="b-more" title="Quality and other settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
+    <button class="tb" id="b-sound" title="Sound on or off"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path id="snd-on" d="M15.5 9a4.5 4.5 0 010 6M18 6.5a8 8 0 010 11"/><path id="snd-off" class="hidden" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
+    <button class="tb" id="b-full" title="Full screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+    <button class="tb" id="b-quit" title="Disconnect" style="color:var(--bad)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+
+  <div id="pop-keys" class="pop hidden">
+    <h3>Send keys to the PC</h3>
+    <div class="keys" id="keys-grid"></div>
+    <p class="note" style="margin-top:10px">Tip: in full screen on a computer, keys like Alt+Tab and the Windows key go to the PC.</p>
+  </div>
+
+  <div id="pop-more" class="pop hidden">
+    <h3>Picture</h3>
+    <select id="s-quality">
+      <option value="max">Best picture (fast connection)</option>
+      <option value="high">High</option>
+      <option value="mid">Balanced</option>
+      <option value="low">Low (slow connection)</option>
+      <option value="min">Lowest (very slow connection)</option>
+    </select>
+    <div id="mon-wrap" class="hidden">
+      <label for="s-mon">Clicks landing on the wrong monitor? Send them to</label>
+      <select id="s-mon"></select>
+    </div>
+    <label for="s-text-in">Type text on the PC</label>
+    <textarea id="s-text-in" rows="3" placeholder="Paste or write text here, then press Send"></textarea>
+    <div class="btnrow"><button class="btn small primary" id="s-text-send">Send text</button></div>
+  </div>
+
+  <textarea id="kb" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" aria-label="Keyboard input"></textarea>
+</div>
+
+<!-- ================= HOST ================= -->
+<div id="view-host" class="page hidden">
+  <div class="card wide">
+    <div class="brand">
+      <svg viewBox="0 0 48 48" fill="none"><rect x="4" y="7" width="40" height="27" rx="4" fill="#16233b" stroke="#4f8cff" stroke-width="2.5"/><path d="M17 42h14M24 34v8" stroke="#4f8cff" stroke-width="2.5" stroke-linecap="round"/><path d="M21 14l10 7.5-5 .7 2.6 5-2.2 1.1-2.6-5-3.3 3.6z" fill="#fff"/></svg>
+      <h1>Remote Desktop <span id="h-tag" style="color:var(--dim);font-weight:500">· this PC</span></h1>
+    </div>
+
+    <!-- setup -->
+    <div id="h-setup" class="hidden">
+      <p class="sub" id="h-setup-sub">Name this PC and pick a password. You'll type both on the device you connect from.</p>
+      <label for="h-id">Host ID — a name for this PC, like JasensPC</label>
+      <div class="row"><input id="h-id" class="mono" type="text" maxlength="32" placeholder="JasensPC" autocomplete="off" spellcheck="false"><button class="btn" id="h-newid" type="button">Random</button></div>
+      <p class="note">Letters and numbers, 3 to 32 characters. Capital letters don't matter when you connect.</p>
+      <label for="h-pw">Password (8 characters or more)</label>
+      <div class="row"><input id="h-pw" class="mono" type="text" autocomplete="off" spellcheck="false"><button class="btn" id="h-genpw" type="button">Suggest</button></div>
+      <p class="note">Write the password down now. It isn't shown again, and it is stored on this PC only in scrambled form.</p>
+      <div class="warnbox">Anyone who has both the Host ID and the password can see and control this PC. A simple Host ID is easy to guess, so the password is what protects you: make it long and keep it private.</div>
+      <button class="btn primary block" id="h-save" type="button">Save and start</button>
+      <button class="btn block hidden" id="h-cancel" type="button" style="margin-top:8px">Cancel</button>
+      <div id="h-setup-status" class="status"></div>
+    </div>
+
+    <div id="h-wait" class="hidden">
+      <p class="sub">Finish the setup in the main Remote Desktop Host window. This one starts by itself afterwards.</p>
+    </div>
+
+    <!-- dashboard -->
+    <div id="h-dash" class="hidden">
+      <p class="sub" id="h-sub">Leave this window open. Close it to stop sharing.</p>
+      <div id="h-dead" class="warnbox hidden">The host helper has stopped, so this window can't do anything. Close it and run <b>Start-Host.bat</b> again.</div>
+
+      <label>Host ID — type this on the device you connect from</label>
+      <div class="idbox"><span class="mono" id="h-id-show"></span><button class="btn small" id="h-copy">Copy</button></div>
+
+      <div class="chips">
+        <div class="chip"><span class="dot" id="hc-net"></span><span><b>Internet</b><span id="hc-net-t">Starting…</span></span></div>
+        <div class="chip"><span class="dot" id="hc-scr"></span><span><b>Screen</b><span id="hc-scr-t">Not shared yet</span></span></div>
+        <div class="chip"><span class="dot" id="hc-in"></span><span><b>Mouse and keyboard</b><span id="hc-in-t">Starting…</span></span></div>
+        <div class="chip"><span class="dot" id="hc-view"></span><span><b>Viewer</b><span id="hc-view-t">Nobody connected</span></span></div>
+      </div>
+
+      <h2>Picture</h2>
+      <div id="h-screens" class="screens"></div>
+      <p class="note hidden" id="h-standby">Nothing is being captured right now. The picture starts by itself the moment someone connects, and stops again when they leave.</p>
+      <div class="btnrow">
+        <button class="btn primary" id="h-share">Share this PC's screen</button>
+        <button class="btn hidden" id="h-kick">Disconnect viewer</button>
+      </div>
+      <p class="note" id="h-share-note">In the box that opens, pick a whole screen (not a window or tab).</p>
+
+      <label class="toggle main-only"><input type="checkbox" id="h-viewonly"> View only — the viewer can watch but not control</label>
+
+      <h2>Activity</h2>
+      <div id="h-log"></div>
+
+      <div class="btnrow main-only">
+        <button class="btn small" id="h-changepw">Change Host ID or password</button>
+      </div>
+      <p class="note" style="margin-top:14px">Won't work while Windows is locked or showing an administrator (UAC) prompt, and can't type into programs running as administrator.</p>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="hidden"></div>
+
+<script>
+(() => {
+'use strict';
+
+const HOST = window.RD_HOST || null;
+const PEER_CDNS = [
+  'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js',
+  'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js'
+];
+const PBKDF2_ITERS = 250000;
+const ID_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789';
+const QUALITY = {
+  max:  { bitrate: 20000000, scale: 1,   fps: 60 },
+  high: { bitrate: 8000000,  scale: 1,   fps: 30 },
+  mid:  { bitrate: 3000000,  scale: 1,   fps: 30 },
+  low:  { bitrate: 1000000,  scale: 1.5, fps: 24 },
+  min:  { bitrate: 400000,   scale: 2,   fps: 15 }
+};
+
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const enc = new TextEncoder();
+const hex = buf => Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
+const unhex = s => new Uint8Array((s.match(/../g) || []).map(h => parseInt(h, 16)));
+const randHex = n => hex(crypto.getRandomValues(new Uint8Array(n)));
+const show = (el, on) => el.classList.toggle('hidden', !on);
+
+function randChars(n) {
+  // Rejection sampling so every character is equally likely.
+  let out = '';
+  while (out.length < n) {
+    const b = crypto.getRandomValues(new Uint8Array(n * 2));
+    for (const x of b) { if (x < ID_CHARS.length * 8 && out.length < n) out += ID_CHARS[x % ID_CHARS.length]; }
+  }
+  return out;
+}
+const grouped = (n, size) => randChars(n).match(new RegExp('.{1,' + size + '}', 'g')).join('-');
+
+let toastTimer = 0;
+function toast(msg, ms) {
+  const t = $('toast'); t.textContent = msg; show(t, true); t.style.opacity = '1';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.style.opacity = '0'; setTimeout(() => show(t, false), 260); }, ms || 2600);
+}
+
+/* ---------------- crypto: password -> key, mutual proof bound to the WebRTC certificates ---------------- */
+async function deriveKey(hostId, password) {
+  const base = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode('remote-desktop-v1:' + hostId), iterations: PBKDF2_ITERS }, base, 256);
+  return hex(bits);
+}
+const hmacKey = keyHex => crypto.subtle.importKey('raw', unhex(keyHex), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+async function mac(keyHex, text) { return hex(await crypto.subtle.sign('HMAC', await hmacKey(keyHex), enc.encode(text))); }
+async function macOk(keyHex, text, macHex) {
+  if (typeof macHex !== 'string' || !/^[0-9a-f]{64}$/.test(macHex)) return false;
+  return crypto.subtle.verify('HMAC', await hmacKey(keyHex), unhex(macHex), enc.encode(text));
+}
+function fpOf(desc) {
+  const m = desc && desc.sdp && desc.sdp.match(/a=fingerprint:(\S+)\s+([0-9A-Fa-f:]+)/);
+  return m ? (m[1] + ' ' + m[2]).toUpperCase() : '';
+}
+const ID_RE = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
+const cleanId = s => String(s || '').trim().toLowerCase().replace(/\s+/g, '');
+const validId = id => id.length >= 3 && id.length <= 40 && ID_RE.test(id);
+// Host IDs share one public directory with every other PeerJS app, so ours get their own prefix.
+// Every monitor of the PC has its own little host window, so each gets its own address.
+const peerIdOf = (hostId, screen) => (screen > 1 ? 'rdsk' + screen + '-' : 'rdsk-') + hostId;
+const transcript = (role, hostId, nonce, cnonce, hostFp, clientFp) => ['rd1', role, hostId, nonce, cnonce, hostFp, clientFp].join('|');
+
+/* ---------------- PeerJS ---------------- */
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = res; s.onerror = () => { s.remove(); rej(new Error('load failed')); };
+    document.head.appendChild(s);
+  });
+}
+async function loadPeerJs() {
+  if (window.Peer) return;
+  for (const u of PEER_CDNS) {
+    try { await loadScript(u); if (window.Peer) return; } catch (e) { /* try the next one */ }
+  }
+  throw new Error("Couldn't load the connection library. Check the internet connection.");
+}
+function rtcConfig(cert) {
+  const d = (window.peerjs && window.peerjs.util && window.peerjs.util.defaultConfig) || {};
+  return {
+    iceServers: d.iceServers || [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' }
+    ],
+    sdpSemantics: 'unified-plan',
+    certificates: [cert]
+  };
+}
+const newCert = days => RTCPeerConnection.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256', expires: days * 86400000 });
+
+/* =====================================================================================================
+   VIEWER
+   ===================================================================================================== */
+const V = { peer: null, conn: null, call: null, hostId: '', keyHex: '', hostFp: '', clientFp: '', nonce: '', cnonce: '',
+  authed: false, sentAuth: false, pendingCall: null, info: null, busy: false, retryLeft: 0, retryTimer: 0, connTimer: 0,
+  pingTimer: 0, lastPong: 0, gen: 0, screen: 1, switching: false };
+
+function vSetStatus(text, kind) {
+  const el = $('c-status');
+  el.className = 'status' + (kind === 'err' ? ' err' : '');
+  el.textContent = '';
+  if (kind === 'busy') { const s = document.createElement('span'); s.className = 'spin'; el.appendChild(s); }
+  el.appendChild(document.createTextNode(text || ''));
+}
+function vSetBusy(on) {
+  V.busy = on;
+  $('c-go').textContent = on ? 'Cancel' : 'Connect';
+  $('c-go').classList.toggle('primary', !on);
+  $('c-id').disabled = on; $('c-pw').disabled = on;
+}
+function vShow(which) {
+  show($('view-connect'), which === 'connect');
+  show($('view-session'), which === 'session');
+}
+
+function vCleanup(keepView) {
+  V.gen++;
+  clearTimeout(V.connTimer); clearInterval(V.pingTimer); clearTimeout(V.retryTimer);
+  const peer = V.peer, conn = V.conn, wasAuthed = V.authed;
+  V.peer = null; V.conn = null; V.call = null; V.pendingCall = null; V.authed = false; V.sentAuth = false; V.info = null;
+  const destroy = () => { try { if (peer) peer.destroy(); } catch (e) { /* already gone */ } };
+  if (peer && wasAuthed && conn && conn.open) {
+    // Say goodbye first so the PC lets go of the mouse and keyboard straight away.
+    try { conn.send({ t: 'bye' }); } catch (e) { /* ignore */ }
+    setTimeout(destroy, 250);
+  } else destroy();
+  const v = $('screen');
+  try { v.srcObject = null; } catch (e) { /* ignore */ }
+  if (keepView) return;
+  vClosePops();
+  if (document.fullscreenElement) { try { document.exitFullscreen(); } catch (e) { /* ignore */ } }
+}
+
+// A problem while connecting. Retries quietly if we were reconnecting, otherwise shows the message.
+function vFail(msg, fatal) {
+  if (V.switching && !fatal && V.keyHex && V.screen !== 1) {
+    // That monitor's window on the PC didn't answer: go back to the main screen rather than dropping out.
+    V.screen = 1;
+    toast('That screen did not answer — back to screen 1');
+    return vStart(V.hostId, null, V.keyHex, true);
+  }
+  V.switching = false;
+  vCleanup(); vShow('connect');
+  if (!fatal && V.retryLeft > 0 && V.keyHex) return vScheduleRetry(msg);
+  V.retryLeft = 0;
+  if (fatal) V.keyHex = '';
+  vSetBusy(false); vSetStatus(msg, 'err');
+}
+// The session dropped after it was working.
+function vLost(msg, fatal) {
+  V.switching = false;
+  vCleanup(); vShow('connect');
+  if (!fatal && V.keyHex) { V.retryLeft = 3; return vScheduleRetry(msg); }
+  V.retryLeft = 0; vSetBusy(false); vSetStatus(msg, fatal ? 'err' : '');
+}
+function vScheduleRetry(msg) {
+  V.retryLeft--;
+  vSetBusy(true); vSetStatus(msg + ' Reconnecting…', 'busy');
+  V.retryTimer = setTimeout(() => vStart(V.hostId, null, V.keyHex), 2500);
+}
+function vCancel() {
+  V.retryLeft = 0; V.switching = false; vCleanup(); vShow('connect'); vSetBusy(false); vSetStatus('');
+}
+
+function vSwitch(k) {
+  if (!V.keyHex || !(k >= 1) || k === V.screen) return;
+  V.screen = k; V.switching = true; V.retryLeft = 0;
+  const msg = $('stage-msg');
+  msg.textContent = 'Switching to screen ' + k + '…'; show(msg, true);
+  $('s-dot').className = 'dot'; $('s-text').textContent = 'Switching…';
+  vStart(V.hostId, null, V.keyHex, true);
+}
+
+async function vStart(hostId, password, keyHex, keepView) {
+  vCleanup(keepView);
+  const gen = V.gen;
+  V.hostId = hostId;
+  vSetBusy(true); vSetStatus('Getting ready…', 'busy');
+  try {
+    if (!window.crypto || !crypto.subtle || !window.RTCPeerConnection) throw new Error('This browser or page can\'t make a secure connection. Open it over https in a modern browser.');
+    V.keyHex = keyHex || await deriveKey(hostId, password);
+    await loadPeerJs();
+    const cert = await newCert(30);
+    if (gen !== V.gen) return;
+    const peer = V.peer = new window.Peer({ config: rtcConfig(cert) });
+    V.connTimer = setTimeout(() => { if (gen === V.gen && !V.authed) vFail('Timed out. The PC may be off, or this network is blocking the connection.'); }, 35000);
+    peer.on('open', () => {
+      if (peer !== V.peer) return;
+      vSetStatus('Looking for your PC…', 'busy');
+      const conn = V.conn = peer.connect(peerIdOf(hostId, V.screen), { reliable: true, serialization: 'json' });
+      conn.on('data', d => { if (conn === V.conn) vOnData(conn, d).catch(() => vFail('Something went wrong while signing in.')); });
+      conn.on('close', () => {
+        if (conn !== V.conn) return;
+        if (V.authed) vLost('Disconnected from the PC.'); else vFail('The PC closed the connection.');
+      });
+      conn.on('error', () => { /* 'close' follows */ });
+    });
+    peer.on('call', call => {
+      if (peer !== V.peer || call.peer !== peerIdOf(V.hostId, V.screen)) { try { call.close(); } catch (e) { /* ignore */ } return; }
+      if (V.authed) vAnswer(call); else V.pendingCall = call;
+    });
+    peer.on('disconnected', () => { if (peer === V.peer && !peer.destroyed) { try { peer.reconnect(); } catch (e) { /* ignore */ } } });
+    peer.on('error', err => {
+      if (peer !== V.peer || V.authed) return;   // once connected, only a dropped data channel ends the session
+      const t = err && err.type;
+      if (t === 'peer-unavailable') vFail("Can't find that PC. Check the Host ID, and that the host is running on the PC.");
+      else vFail('Couldn\'t connect (' + (t || 'error') + ').');
+    });
+  } catch (e) {
+    if (gen === V.gen) vFail((e && e.message) || String(e));
+  }
+}
+
+async function vOnData(conn, d) {
+  if (!d || typeof d !== 'object') return;
+  if (!V.authed) {
+    if (d.t === 'hello' && typeof d.nonce === 'string' && d.nonce.length <= 64 && !V.sentAuth) {
+      V.sentAuth = true;
+      const pc = conn.peerConnection;
+      const cfp = fpOf(pc.localDescription), hfp = fpOf(pc.remoteDescription);
+      if (!cfp || !hfp) return vFail('Couldn\'t verify the connection.');
+      V.hostFp = hfp; V.clientFp = cfp; V.nonce = d.nonce; V.cnonce = randHex(16);
+      vSetStatus('Signing in…', 'busy');
+      const m = await mac(V.keyHex, transcript('c', V.hostId + '#' + V.screen, V.nonce, V.cnonce, hfp, cfp));
+      if (conn === V.conn) conn.send({ t: 'auth', cnonce: V.cnonce, mac: m });
+    } else if (d.t === 'ok' && V.sentAuth) {
+      const good = await macOk(V.keyHex, transcript('h', V.hostId + '#' + V.screen, V.nonce, V.cnonce, V.hostFp, V.clientFp), d.mac);
+      if (conn !== V.conn) return;
+      if (!good) return vFail('Security check failed: whatever answered is not your PC. Disconnected.', true);
+      V.authed = true; V.retryLeft = 0; V.switching = false; V.info = d.info || {};
+      clearTimeout(V.connTimer);
+      try { localStorage.setItem('rd.hostId', $('c-id').value.trim() || V.hostId); } catch (e) { /* storage may be blocked */ }
+      vEnterSession();
+      if (V.pendingCall) { const c = V.pendingCall; V.pendingCall = null; vAnswer(c); }
+    } else if (d.t === 'no') {
+      if (d.reason === 'locked') vFail('Too many wrong passwords. The PC is refusing sign-ins for ' + vWait(d.wait) + '.', true);
+      else vFail('Wrong password.', true);
+    }
+    return;
+  }
+  if (d.t === 'pp' && typeof d.ts === 'number') { V.lastPong = performance.now(); vRenderStat(Math.max(0, Math.round(performance.now() - d.ts))); }
+  else if (d.t === 'info' && d.info) { V.info = d.info; vRenderInfo(); }
+  else if (d.t === 'bye') { vLost(d.reason === 'replaced' ? 'Another device connected to the PC, so this one was disconnected.' : 'The PC ended the session.', true); }
+}
+const vWait = s => { s = Math.max(1, Number(s) || 60); return s >= 120 ? Math.round(s / 60) + ' minutes' : s + ' seconds'; };
+
+function vAnswer(call) {
+  V.call = call;
+  call.answer();
+  call.on('stream', stream => {
+    if (call !== V.call) return;
+    if (fpOf(call.peerConnection.remoteDescription) !== V.hostFp) {
+      try { call.close(); } catch (e) { /* ignore */ }
+      return vLost('Security check failed on the video connection. Disconnected.', true);
+    }
+    try {
+      call.peerConnection.getReceivers().forEach(r => {
+        if ('playoutDelayHint' in r) r.playoutDelayHint = 0;
+        if ('jitterBufferTarget' in r) r.jitterBufferTarget = 0;
+      });
+    } catch (e) { /* latency hints are optional */ }
+    const v = $('screen');
+    if (v.srcObject !== stream) v.srcObject = stream;
+    v.muted = false;
+    const p = v.play();
+    if (p && p.catch) p.catch(() => { v.muted = true; v.play().catch(() => {}); vRenderSound(); });
+    vRenderSound(); vRenderInfo();
+  });
+  call.on('close', () => { if (call === V.call) { V.call = null; $('screen').srcObject = null; vRenderInfo(); } });
+  call.on('error', () => { /* handled by close */ });
+}
+
+function vSend(o) {
+  if (V.authed && V.conn && V.conn.open) { try { V.conn.send(o); } catch (e) { /* dropped; close handler deals with it */ } }
+}
+
+function vEnterSession() {
+  vSetBusy(false); vSetStatus('');
+  $('c-pw').value = '';
+  vShow('session');
+  $('bar').classList.remove('min');
+  V.lastPong = performance.now();
+  vRenderStat(null); vRenderInfo(); vRenderSound();
+  $('stage').focus();
+  clearInterval(V.pingTimer);
+  V.pingTimer = setInterval(() => {
+    vSend({ t: 'p', ts: performance.now() });
+    if (performance.now() - V.lastPong > 9000) { $('s-dot').className = 'dot bad'; $('s-text').textContent = 'No response…'; }
+    if (performance.now() - V.lastPong > 25000) vLost('Lost the connection to the PC.');
+  }, 2000);
+  vSend({ t: 'p', ts: performance.now() });
+}
+
+function vRenderStat(ms) {
+  $('s-dot').className = 'dot ' + (ms == null ? '' : ms < 200 ? 'ok' : ms < 600 ? '' : 'bad');
+  const v = $('screen');
+  const res = v.videoWidth ? '  ·  ' + v.videoWidth + '×' + v.videoHeight : '';
+  $('s-text').textContent = ms == null ? 'Connected' : ms + ' ms' + res;
+}
+function vRenderSound() {
+  const v = $('screen');
+  const hasAudio = !!(v.srcObject && v.srcObject.getAudioTracks().length);
+  show($('b-sound'), hasAudio);
+  show($('snd-on'), !v.muted); show($('snd-off'), v.muted);
+}
+function vRenderInfo() {
+  const info = V.info || {};
+  const live = (Array.isArray(info.live) ? info.live : []).filter(k => typeof k === 'number' && k >= 1 && k <= 16);
+  if (!live.includes(V.screen)) live.push(V.screen);
+  live.sort((x, y) => x - y);
+  const sel = $('s-screen');
+  if (document.activeElement !== sel) {
+    sel.textContent = '';
+    live.forEach(k => { const o = document.createElement('option'); o.value = String(k); o.textContent = 'Screen ' + k; sel.appendChild(o); });
+    sel.value = String(V.screen);
+  }
+  show(sel, live.length > 1);
+  const monSel = $('s-mon');
+  if (document.activeElement !== monSel) {
+    monSel.textContent = '';
+    for (let i = 0; i < (info.monitors || 0); i++) { const o = document.createElement('option'); o.value = String(i); o.textContent = 'Monitor ' + (i + 1); monSel.appendChild(o); }
+    if (info.mon >= 0) monSel.value = String(info.mon);
+  }
+  show($('mon-wrap'), (info.monitors || 0) > 1);
+  if (QUALITY[info.q] && document.activeElement !== $('s-quality')) $('s-quality').value = info.q;
+  const badge = $('s-badge');
+  const text = info.viewOnly ? 'View only' : (info.input === false ? 'Mouse/keyboard unavailable' : '');
+  badge.textContent = text; show(badge, !!text);
+  const msg = $('stage-msg');
+  const hasVideo = !!$('screen').srcObject;
+  msg.textContent = (info.sharing || info.auto) ? 'Waiting for the screen…'
+    : 'Connected, but the PC is not sharing its screen yet. On the PC, press the Share button in the host window.';
+  show(msg, !hasVideo);
+}
+
+/* ---------- viewer input ---------- */
+const VK = {
+  Backspace: 8, Tab: 9, Enter: 13, Pause: 19, CapsLock: 20, Escape: 27, Space: 32, PageUp: 33, PageDown: 34, End: 35, Home: 36,
+  ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, PrintScreen: 44, Insert: 45, Delete: 46,
+  MetaLeft: 91, MetaRight: 92, OSLeft: 91, OSRight: 92, ContextMenu: 93,
+  NumpadMultiply: 106, NumpadAdd: 107, NumpadSubtract: 109, NumpadDecimal: 110, NumpadDivide: 111, NumpadEnter: 13,
+  NumLock: 144, ScrollLock: 145, ShiftLeft: 160, ShiftRight: 161, ControlLeft: 162, ControlRight: 163, AltLeft: 164, AltRight: 165,
+  AudioVolumeMute: 173, AudioVolumeDown: 174, AudioVolumeUp: 175, MediaTrackNext: 176, MediaTrackPrevious: 177, MediaStop: 178, MediaPlayPause: 179,
+  Semicolon: 186, Equal: 187, Comma: 188, Minus: 189, Period: 190, Slash: 191, Backquote: 192,
+  BracketLeft: 219, Backslash: 220, BracketRight: 221, Quote: 222, IntlBackslash: 226
+};
+for (let i = 0; i < 10; i++) { VK['Digit' + i] = 48 + i; VK['Numpad' + i] = 96 + i; }
+for (let i = 0; i < 26; i++) VK['Key' + String.fromCharCode(65 + i)] = 65 + i;
+for (let i = 1; i <= 24; i++) VK['F' + i] = 111 + i;
+const EXT = new Set(['ControlRight', 'AltRight', 'Insert', 'Delete', 'Home', 'End', 'PageUp', 'PageDown', 'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown',
+  'NumLock', 'PrintScreen', 'NumpadDivide', 'NumpadEnter', 'MetaLeft', 'MetaRight', 'OSLeft', 'OSRight', 'ContextMenu']);
+const COMBOS = [
+  ['Esc', ['Escape']], ['Tab', ['Tab']], ['Windows key', ['MetaLeft']],
+  ['Alt+Tab', ['AltLeft', 'Tab']], ['Alt+F4', ['AltLeft', 'F4']], ['Task Manager', ['ControlLeft', 'ShiftLeft', 'Escape']],
+  ['Show desktop', ['MetaLeft', 'KeyD']], ['File Explorer', ['MetaLeft', 'KeyE']], ['Run…', ['MetaLeft', 'KeyR']],
+  ['Copy', ['ControlLeft', 'KeyC']], ['Paste', ['ControlLeft', 'KeyV']], ['Undo', ['ControlLeft', 'KeyZ']],
+  ['Select all', ['ControlLeft', 'KeyA']], ['Delete', ['Delete']], ['Screenshot', ['MetaLeft', 'ShiftLeft', 'KeyS']]
+];
+
+const sessionOn = () => V.authed && !$('view-session').classList.contains('hidden');
+const sendKey = (code, down) => { const vk = VK[code]; if (vk) vSend({ t: 'k', vk, d: down ? 1 : 0, e: EXT.has(code) ? 1 : 0 }); };
+function sendCombo(codes) {
+  codes.forEach(c => sendKey(c, true));
+  codes.slice().reverse().forEach(c => sendKey(c, false));
+}
+
+function vidRect() {
+  const v = $('screen'), r = v.getBoundingClientRect();
+  const vw = v.videoWidth || 16, vh = v.videoHeight || 9;
+  const s = Math.min(r.width / vw, r.height / vh), w = vw * s, h = vh * s;
+  return { x: r.left + (r.width - w) / 2, y: r.top + (r.height - h) / 2, w, h };
+}
+function normPos(cx, cy) {
+  const r = vidRect();
+  return { x: Math.min(1, Math.max(0, (cx - r.x) / r.w)), y: Math.min(1, Math.max(0, (cy - r.y) / r.h)) };
+}
+
+let pendMove = null, wheelX = 0, wheelY = 0, flushQueued = false;
+function queueFlush() {
+  if (flushQueued) return;
+  flushQueued = true;
+  setTimeout(() => {
+    flushQueued = false;
+    if (pendMove) { vSend({ t: 'm', x: pendMove.x, y: pendMove.y }); pendMove = null; }
+    const dx = Math.trunc(wheelX), dy = Math.trunc(wheelY);
+    if (dx || dy) { wheelX -= dx; wheelY -= dy; vSend({ t: 'w', dx, dy }); }
+  }, 14);
+}
+function flushMoveNow() { if (pendMove) { vSend({ t: 'm', x: pendMove.x, y: pendMove.y }); pendMove = null; } }
+
+function vInitInput() {
+  const stage = $('stage');
+
+  // ---- mouse / pen ----
+  stage.addEventListener('pointermove', e => {
+    if (e.pointerType === 'touch' || !sessionOn()) return;
+    pendMove = normPos(e.clientX, e.clientY); queueFlush();
+  });
+  stage.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'touch' || !sessionOn()) return;
+    e.preventDefault(); vClosePops(); stage.focus();
+    try { stage.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    pendMove = null;
+    const p = normPos(e.clientX, e.clientY);
+    vSend({ t: 'b', b: e.button, d: 1, x: p.x, y: p.y });
+  });
+  stage.addEventListener('pointerup', e => {
+    if (e.pointerType === 'touch' || !sessionOn()) return;
+    e.preventDefault(); flushMoveNow();
+    const p = normPos(e.clientX, e.clientY);
+    vSend({ t: 'b', b: e.button, d: 0, x: p.x, y: p.y });
+  });
+  stage.addEventListener('contextmenu', e => e.preventDefault());
+  stage.addEventListener('auxclick', e => e.preventDefault());
+  stage.addEventListener('wheel', e => {
+    if (!sessionOn()) return;
+    e.preventDefault();
+    const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
+    wheelX += e.deltaX * k * 1.2; wheelY -= e.deltaY * k * 1.2;
+    queueFlush();
+  }, { passive: false });
+
+  // ---- touch: tap = click, drag = drag, long press = right click, two fingers = scroll ----
+  const T = { mode: '', sx: 0, sy: 0, t0: 0, lx: 0, ly: 0, long: 0, fired: false };
+  const avg = ts => { let x = 0, y = 0; for (const t of ts) { x += t.clientX; y += t.clientY; } return { x: x / ts.length, y: y / ts.length }; };
+  stage.addEventListener('touchstart', e => {
+    if (!sessionOn()) return;
+    e.preventDefault(); vClosePops();
+    clearTimeout(T.long);
+    if (e.touches.length === 1) {
+      const t = e.touches[0];
+      T.mode = 'tap'; T.sx = T.lx = t.clientX; T.sy = T.ly = t.clientY; T.t0 = performance.now(); T.fired = false;
+      const p = normPos(t.clientX, t.clientY);
+      vSend({ t: 'm', x: p.x, y: p.y });
+      T.long = setTimeout(() => {
+        if (T.mode !== 'tap') return;
+        T.fired = true; T.mode = 'done';
+        vSend({ t: 'b', b: 2, d: 1, x: p.x, y: p.y }); vSend({ t: 'b', b: 2, d: 0, x: p.x, y: p.y });
+        if (navigator.vibrate) { try { navigator.vibrate(15); } catch (err) { /* ignore */ } }
+      }, 550);
+    } else {
+      if (T.mode === 'drag') vSend({ t: 'b', b: 0, d: 0 });
+      T.mode = 'scroll';
+      const a = avg(e.touches); T.lx = a.x; T.ly = a.y;
+    }
+  }, { passive: false });
+  stage.addEventListener('touchmove', e => {
+    if (!sessionOn()) return;
+    e.preventDefault();
+    if (T.mode === 'scroll' && e.touches.length >= 2) {
+      const a = avg(e.touches);
+      wheelY += (a.y - T.ly) * 4; wheelX -= (a.x - T.lx) * 4; T.lx = a.x; T.ly = a.y;
+      queueFlush(); return;
+    }
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    if (T.mode === 'tap' && Math.hypot(t.clientX - T.sx, t.clientY - T.sy) > 9) {
+      clearTimeout(T.long); T.mode = 'drag';
+      const p0 = normPos(T.sx, T.sy);
+      vSend({ t: 'b', b: 0, d: 1, x: p0.x, y: p0.y });
+    }
+    if (T.mode === 'drag') { pendMove = normPos(t.clientX, t.clientY); queueFlush(); }
+  }, { passive: false });
+  const touchEnd = e => {
+    if (!sessionOn()) return;
+    e.preventDefault(); clearTimeout(T.long);
+    if (e.touches.length > 0) return;
+    if (T.mode === 'drag') { flushMoveNow(); vSend({ t: 'b', b: 0, d: 0 }); }
+    else if (T.mode === 'tap' && !T.fired) {
+      const p = normPos(T.sx, T.sy);
+      vSend({ t: 'b', b: 0, d: 1, x: p.x, y: p.y }); vSend({ t: 'b', b: 0, d: 0, x: p.x, y: p.y });
+    }
+    T.mode = '';
+  };
+  stage.addEventListener('touchend', touchEnd, { passive: false });
+  stage.addEventListener('touchcancel', touchEnd, { passive: false });
+
+  // ---- keyboard ----
+  const typingInUi = () => { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
+  window.addEventListener('keydown', e => {
+    if (!sessionOn() || typingInUi()) return;
+    e.preventDefault(); e.stopPropagation();
+    sendKey(e.code, true);
+  }, true);
+  window.addEventListener('keyup', e => {
+    if (!sessionOn() || typingInUi()) return;
+    e.preventDefault(); e.stopPropagation();
+    sendKey(e.code, false);
+  }, true);
+  const releaseAll = () => { if (sessionOn()) vSend({ t: 'r' }); };
+  window.addEventListener('blur', releaseAll);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
+
+  // ---- on-screen keyboard (phones/tablets): diff the hidden text box so autocorrect and backspace work ----
+  const kb = $('kb'), BASE = '  ';
+  let last = BASE, composing = false;
+  const resetKb = () => { kb.value = BASE; last = BASE; try { kb.setSelectionRange(BASE.length, BASE.length); } catch (e) { /* ignore */ } };
+  resetKb();
+  kb.addEventListener('compositionstart', () => { composing = true; });
+  kb.addEventListener('compositionend', () => { composing = false; if (kb.value.length > 120) resetKb(); });
+  kb.addEventListener('input', () => {
+    if (!sessionOn()) return resetKb();
+    const v = kb.value;
+    let p = 0;
+    while (p < last.length && p < v.length && last[p] === v[p]) p++;
+    for (let i = last.length - p; i > 0; i--) sendCombo(['Backspace']);
+    const add = v.slice(p);
+    if (add) vSend({ t: 't', s: add });
+    last = v;
+    if (!composing && (v.length > 120 || v.length < BASE.length)) resetKb();
+  });
+  $('b-kb').addEventListener('click', () => { vClosePops(); resetKb(); kb.focus(); toast('Keyboard ready — start typing'); });
+
+  // ---- toolbar ----
+  $('bar-toggle').addEventListener('click', () => { vClosePops(); $('bar').classList.toggle('min'); stage.focus(); });
+  const grid = $('keys-grid');
+  COMBOS.forEach(([name, codes]) => {
+    const b = document.createElement('button');
+    b.className = 'btn'; b.type = 'button'; b.textContent = name;
+    b.addEventListener('click', () => { sendCombo(codes); stage.focus(); });
+    grid.appendChild(b);
+  });
+  const togglePop = (id, btn) => {
+    const el = $(id), open = el.classList.contains('hidden');
+    vClosePops();
+    if (open) { show(el, true); $(btn).classList.add('on'); }
+  };
+  $('b-keys').addEventListener('click', () => togglePop('pop-keys', 'b-keys'));
+  $('b-more').addEventListener('click', () => togglePop('pop-more', 'b-more'));
+  $('b-paste').addEventListener('click', async () => {
+    vClosePops();
+    let text = '';
+    try { text = await navigator.clipboard.readText(); } catch (e) { text = ''; }
+    if (text) { vSend({ t: 't', s: text.slice(0, 5000) }); toast('Typed ' + Math.min(text.length, 5000) + ' characters on the PC'); stage.focus(); }
+    else { togglePop('pop-more', 'b-more'); $('s-text-in').focus(); toast('Paste your text into the box, then press Send text'); }
+  });
+  $('s-text-send').addEventListener('click', () => {
+    const t = $('s-text-in').value;
+    if (t) { vSend({ t: 't', s: t.slice(0, 5000) }); $('s-text-in').value = ''; toast('Sent'); }
+    vClosePops(); stage.focus();
+  });
+  $('s-quality').addEventListener('change', e => { vSend({ t: 'q', q: e.target.value }); stage.focus(); });
+  $('s-screen').addEventListener('change', e => { const k = Number(e.target.value); e.target.blur(); stage.focus(); vSwitch(k); });
+  $('s-mon').addEventListener('change', e => { vSend({ t: 'mon', i: Number(e.target.value) }); e.target.blur(); });
+  $('b-sound').addEventListener('click', () => { const v = $('screen'); v.muted = !v.muted; if (!v.muted) v.play().catch(() => {}); vRenderSound(); stage.focus(); });
+  $('b-full').addEventListener('click', async () => {
+    vClosePops();
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else {
+        await document.documentElement.requestFullscreen();
+        if (navigator.keyboard && navigator.keyboard.lock) { try { await navigator.keyboard.lock(); } catch (e) { /* not allowed here */ } }
+      }
+    } catch (e) { toast('Full screen isn\'t available here — use the browser\'s or the site\'s own full screen button'); }
+    stage.focus();
+  });
+  $('b-quit').addEventListener('click', () => { vSend({ t: 'r' }); V.keyHex = ''; vCancel(); });
+  $('screen').addEventListener('resize', () => vRenderInfo());
+}
+function vClosePops() {
+  ['pop-keys', 'pop-more'].forEach(id => show($(id), false));
+  ['b-keys', 'b-more'].forEach(id => $(id).classList.remove('on'));
+}
+
+function viewerInit() {
+  vShow('connect');
+  try { $('c-id').value = localStorage.getItem('rd.hostId') || ''; } catch (e) { /* storage may be blocked */ }
+  $('c-form').addEventListener('submit', e => {
+    e.preventDefault();
+    if (V.busy) return vCancel();
+    const id = cleanId($('c-id').value);
+    const pw = $('c-pw').value;
+    if (!validId(id)) return vSetStatus('Type the Host ID you chose on your PC (letters and numbers, like JasensPC).', 'err');
+    if (!pw) return vSetStatus('Type the password you set on your PC.', 'err');
+    V.retryLeft = 0; V.screen = 1; V.switching = false;
+    vStart(id, pw, null);
+  });
+  vInitInput();
+  ($('c-id').value ? $('c-pw') : $('c-id')).focus();
+}
+
+/* =====================================================================================================
+   HOST (only when this page is served by the helper on the PC)
+   ===================================================================================================== */
+const SCREEN = HOST ? Math.min(16, Math.max(1, Number(HOST.screen) || 1)) : 1;   // which monitor's window this is
+const MAIN = SCREEN === 1;
+const H = { cfg: null, peer: null, cert: null, peerState: 'starting', backoff: 2000, restartTimer: 0, started: false,
+  ws: null, wsOk: false, wsFails: 0, dead: false, monitors: [], calWait: null, live: [],
+  cap: null, audio: null, monByLabel: {}, capLogged: false, autoFailed: false, idleSince: Date.now(),
+  viewer: null, fails: 0, lockUntil: 0, quality: 'high', sharing: false };
+const MARKERS = [[255, 0, 255], [0, 255, 255], [255, 255, 0], [255, 128, 0], [0, 128, 255], [128, 255, 0]];
+const autoMode = () => !!HOST.auto && !H.autoFailed;
+
+function hPost(path, body) {
+  return fetch(location.origin + path, { method: 'POST', headers: { 'X-RD-Token': HOST.token, 'Content-Type': 'text/plain' }, body });
+}
+function hLog(text, quiet) {
+  const box = $('h-log'), line = document.createElement('div');
+  line.textContent = new Date().toLocaleTimeString() + '  ' + text;
+  box.appendChild(line);
+  while (box.childNodes.length > 80) box.removeChild(box.firstChild);
+  box.scrollTop = box.scrollHeight;
+  if (!quiet) hPost('/api/log', ((MAIN ? '' : 'Screen ' + SCREEN + ': ') + text).slice(0, 300)).catch(() => {});
+}
+const hSaveCfg = () => hPost('/api/config', JSON.stringify(H.cfg));
+const validCfg = c => !!c && typeof c.hostId === 'string' && validId(c.hostId) && typeof c.key === 'string' && /^[0-9a-f]{64}$/.test(c.key);
+
+/* ---------- setup (main window only) ---------- */
+function hShowSetup(changing) {
+  show($('h-setup'), true); show($('h-dash'), false);
+  $('h-id').value = changing ? (H.cfg.name || H.cfg.hostId) : '';
+  $('h-pw').value = '';
+  show($('h-cancel'), !!changing);
+  $('h-setup-sub').textContent = changing
+    ? 'Set a new password. You can rename this PC here too.'
+    : 'Name this PC and pick a password. You\'ll type both on the device you connect from.';
+  $('h-setup-status').textContent = '';
+  (changing ? $('h-pw') : $('h-id')).focus();
+}
+function hInitSetup() {
+  $('h-newid').addEventListener('click', () => { $('h-id').value = 'pc-' + grouped(8, 4); });
+  $('h-genpw').addEventListener('click', () => { $('h-pw').value = grouped(16, 4); });
+  $('h-cancel').addEventListener('click', () => { show($('h-setup'), false); show($('h-dash'), true); });
+  $('h-save').addEventListener('click', async () => {
+    const st = $('h-setup-status'), pw = $('h-pw').value, name = $('h-id').value.trim().replace(/\s+/g, ''), id = cleanId(name);
+    st.className = 'status err';
+    if (!validId(id) || id.length > 32) { st.textContent = 'The Host ID needs 3 to 32 letters or numbers (dashes in the middle are fine), like JasensPC.'; return; }
+    if (pw.length < 8) { st.textContent = 'Use at least 8 characters. Longer is safer — try "Suggest".'; return; }
+    st.className = 'status'; st.textContent = 'Saving…';
+    try {
+      const key = await deriveKey(id, pw);
+      const idChanged = !H.cfg || H.cfg.hostId !== id;
+      H.cfg = { v: 1, hostId: id, name, key, viewOnly: !!(H.cfg && H.cfg.viewOnly) };
+      const r = await hSaveCfg();
+      if (!r.ok) throw new Error('save failed');
+      $('h-pw').value = '';
+      const first = !H.started;
+      hShowDash();
+      if (first) hGo();
+      else {
+        hDropViewer('Settings changed.');
+        hLog('Host ID or password changed.');
+        if (idChanged) hPeerRestart(true);
+      }
+    } catch (e) { st.className = 'status err'; st.textContent = 'Couldn\'t save the settings. Is the host helper still running?'; }
+  });
+}
+
+/* ---------- dashboard ---------- */
+function hShowDash() {
+  show($('h-setup'), false); show($('h-dash'), true);
+  $('h-id-show').textContent = H.cfg.name || H.cfg.hostId;
+  $('h-viewonly').checked = !!H.cfg.viewOnly;
+  hRender();
+}
+function setChip(id, state, text) { $(id).className = 'dot ' + state; $(id + '-t').textContent = text; }
+function hRender() {
+  if (!H.cfg) return;
+  const net = { online: ['ok', 'Online — ready for a connection'], starting: ['', 'Connecting…'], reconnecting: ['', 'Reconnecting…'], taken: ['bad', 'Host ID already in use'], offline: ['bad', 'Offline — retrying'] }[H.peerState] || ['', H.peerState];
+  setChip('hc-net', net[0], net[1]);
+  const cap = H.cap, standby = !cap && autoMode();
+  let scrState = cap || standby ? 'ok' : 'bad';
+  let scrText = cap ? 'Sharing now' + (H.audio ? ', with sound' : '') : standby ? 'Ready — starts when someone connects' : 'Not shared yet';
+  if (MAIN && HOST.instances > 1) {
+    const n = H.live.length;
+    scrText = n + ' of ' + HOST.instances + ' monitors ready';
+    if (!cap && !standby) { scrState = 'bad'; scrText = 'Monitor 1 is not shared yet'; }
+    else if (n < HOST.instances) scrState = '';
+  }
+  setChip('hc-scr', scrState, scrText);
+  setChip('hc-in', H.wsOk ? (H.cfg.viewOnly ? '' : 'ok') : 'bad', H.wsOk ? (H.cfg.viewOnly ? 'Off (view only)' : 'Ready') : 'Helper not connected');
+  setChip('hc-view', H.viewer ? 'ok' : 'idle', H.viewer ? 'Someone is connected' : 'Nobody connected');
+  show($('h-kick'), !!H.viewer);
+  const needClick = !cap && !standby;
+  show($('h-share'), needClick); show($('h-share-note'), needClick);
+  show($('h-dead'), H.dead);
+  // preview
+  const box = $('h-screens');
+  Array.from(box.children).forEach(el => { if (!cap || cap.el !== el) el.remove(); });
+  if (cap) {
+    if (!cap.el) {
+      const el = cap.el = document.createElement('div'); el.className = 'scr';
+      const v = document.createElement('video'); v.muted = true; v.autoplay = true; v.playsInline = true; v.srcObject = new MediaStream([cap.track]);
+      const meta = document.createElement('div'); meta.className = 'meta';
+      const title = document.createElement('div'); title.className = 't';
+      const sel = document.createElement('select'); sel.title = 'Which monitor this picture is — clicks from the viewer go there';
+      sel.addEventListener('change', () => { cap.mon = Number(sel.value); cap.fixed = true; H.monByLabel[cap.label] = cap.mon; hPushInfo(); });
+      meta.append(title, sel);
+      if (!HOST.auto) {
+        const stop = document.createElement('button'); stop.className = 'btn small danger'; stop.textContent = 'Stop sharing';
+        stop.addEventListener('click', () => hStopCapture('You stopped sharing the screen.'));
+        meta.append(stop);
+      }
+      el.append(v, meta); box.appendChild(el);
+    }
+    cap.el.querySelector('.t').textContent = cap.w + '×' + cap.h + (H.viewer ? ' · being viewed' : '');
+    const sel = cap.el.querySelector('select');
+    if (document.activeElement !== sel) {
+      sel.textContent = '';
+      H.monitors.forEach((m, k) => { const o = document.createElement('option'); o.value = String(k); o.textContent = 'Monitor ' + (k + 1) + (m.primary ? ' (main)' : ''); sel.appendChild(o); });
+      if (cap.mon >= 0) sel.value = String(cap.mon);
+    }
+    show(sel, H.monitors.length > 1);
+  }
+  show($('h-standby'), standby);
+}
+
+/* ---------- helper (local WebSocket): real mouse / keyboard input ---------- */
+function hWs() {
+  if (H.dead) return;
+  let ws;
+  try { ws = new WebSocket('ws://' + location.host + '/ws?token=' + HOST.token); } catch (e) { return hWsRetry(); }
+  H.ws = ws;
+  ws.onopen = () => {
+    H.wsOk = true; H.wsFails = 0;
+    if (H.cfg) { try { ws.send('hello ' + SCREEN); } catch (e) { /* ignore */ } }
+    hRender(); hPushInfo();
+  };
+  ws.onmessage = e => {
+    const s = String(e.data);
+    if (s.startsWith('mon ') || s.startsWith('cal ')) {
+      try { H.monitors = JSON.parse(s.slice(4)); } catch (err) { /* keep the old list */ }
+      if (s.startsWith('cal ') && H.calWait) { H.calWait(); H.calWait = null; }
+      const cap = H.cap;
+      if (cap && !cap.fixed && !cap.calibrated) cap.mon = hGuessMon(cap);
+      hRender(); hPushInfo();
+    } else if (s.startsWith('live ')) {
+      H.live = s.slice(5).split(',').map(Number).filter(k => k >= 1 && k <= 16);
+      hRender(); hPushInfo();
+    } else if (s === 'reload' && !MAIN) {
+      location.reload();   // the main window changed the Host ID, password or view-only setting
+    }
+  };
+  ws.onclose = () => { if (ws !== H.ws) return; H.wsOk = false; hRender(); hPushInfo(); hWsRetry(); };
+}
+function hWsRetry() {
+  H.wsFails++;
+  if (H.wsFails >= 5) return hHelperGone();
+  setTimeout(hWs, 1500);
+}
+function hHelperGone() {
+  // The helper window was closed. Free the Host ID, stop capturing and close, so a fresh start can take over.
+  H.dead = true;
+  hLog('The host helper stopped.', true);
+  hDropViewer();
+  hStopCapture();
+  const p = H.peer; H.peer = null; H.peerState = 'offline';
+  try { if (p) p.destroy(); } catch (e) { /* ignore */ }
+  if (H.cfg) hRender();
+  setTimeout(() => { try { window.close(); } catch (e) { /* stays open with the message */ } }, MAIN ? 4000 : 300);
+}
+const hWsSend = text => { if (H.wsOk && H.ws && H.ws.readyState === 1) { try { H.ws.send(text); } catch (e) { /* ignore */ } } };
+
+/* ---------- signalling ---------- */
+async function hPeer() {
+  if (H.dead) return;
+  await loadPeerJs();
+  if (!H.cert) H.cert = await newCert(365);
+  const peer = H.peer = new window.Peer(peerIdOf(H.cfg.hostId, SCREEN), { config: rtcConfig(H.cert) });
+  peer.on('open', () => { if (peer !== H.peer) return; const was = H.peerState; H.peerState = 'online'; H.backoff = 2000; if (was !== 'online') hLog('Online. Waiting for a connection.'); hRender(); });
+  peer.on('connection', conn => { if (peer === H.peer) hOnConn(conn); else { try { conn.close(); } catch (e) { /* ignore */ } } });
+  peer.on('disconnected', () => { if (peer === H.peer) { H.peerState = 'reconnecting'; hRender(); } });
+  peer.on('error', err => {
+    if (peer !== H.peer) return;
+    const t = err && err.type;
+    if (t === 'peer-unavailable') return;
+    if (t === 'unavailable-id') {
+      const again = H.peerState === 'taken'; H.peerState = 'taken';
+      if (!again) hLog('That Host ID is in use. If no other host window is open, someone else has the same name: press "Change Host ID or password" and pick a different name.');
+    }
+    hRender();
+  });
+}
+function hPeerRestart(now) {
+  if (H.dead || H.restartTimer) return;
+  const old = H.peer; H.peer = null;
+  if (now || H.peerState !== 'taken') H.peerState = now ? 'starting' : 'offline';
+  hDropViewer();
+  try { if (old) old.destroy(); } catch (e) { /* ignore */ }
+  hRender();
+  H.restartTimer = setTimeout(() => {
+    H.restartTimer = 0;
+    hPeer().catch(() => hPeerRestart());
+  }, now ? 300 : H.backoff);
+  if (!now) H.backoff = Math.min(Math.round(H.backoff * 1.6), 30000);
+}
+function hWatchdog() {
+  if (H.dead || !H.started) return;
+  const p = H.peer;
+  if (!p) { if (!H.restartTimer) hPeerRestart(); }
+  else if (p.destroyed) hPeerRestart();
+  else if (p.disconnected) { try { p.reconnect(); } catch (e) { /* next tick */ } }
+  const v = H.viewer;
+  if (v && Date.now() - v.lastSeen > 15000) hDropViewer('Viewer stopped responding.');
+  // Nobody watching: stop capturing so the PC isn't doing work for nothing. It restarts the moment someone connects.
+  if (HOST.auto && H.cap && !H.viewer && !H.sharing && Date.now() - H.idleSince > 20000) hStopCapture();
+}
+
+/* ---------- sign-in ---------- */
+function hOnConn(conn) {
+  const s = { conn, authed: false, tried: false, nonce: randHex(16), clientFp: '', call: null, lastSeen: Date.now() };
+  const close = () => { try { conn.close(); } catch (e) { /* ignore */ } };
+  const timer = setTimeout(() => { if (!s.authed) close(); }, 20000);
+  conn.on('open', () => {
+    if (Date.now() < H.lockUntil) {
+      try { conn.send({ t: 'no', reason: 'locked', wait: Math.ceil((H.lockUntil - Date.now()) / 1000) }); } catch (e) { /* ignore */ }
+      return void setTimeout(close, 600);
+    }
+    try { conn.send({ t: 'hello', v: 1, nonce: s.nonce }); } catch (e) { close(); }
+  });
+  conn.on('data', d => { hOnData(s, d).catch(close); });
+  conn.on('close', () => { clearTimeout(timer); if (H.viewer === s) hDropViewer('Viewer disconnected.'); });
+  conn.on('error', () => { /* 'close' follows */ });
+}
+
+async function hOnData(s, d) {
+  if (!d || typeof d !== 'object') return;
+  const conn = s.conn;
+  if (!s.authed) {
+    if (s.tried || d.t !== 'auth' || typeof d.cnonce !== 'string' || d.cnonce.length > 64 || typeof d.mac !== 'string') return;
+    s.tried = true;
+    if (Date.now() < H.lockUntil) return;
+    const pc = conn.peerConnection, who = H.cfg.hostId + '#' + SCREEN;
+    const hfp = fpOf(pc.localDescription), cfp = fpOf(pc.remoteDescription);
+    const ok = !!hfp && !!cfp && await macOk(H.cfg.key, transcript('c', who, s.nonce, d.cnonce, hfp, cfp), d.mac);
+    if (!ok) {
+      H.fails++;
+      if (H.fails >= 5) {
+        const secs = Math.min(60 * Math.pow(2, H.fails - 5), 900);
+        H.lockUntil = Date.now() + secs * 1000;
+        hLog('Too many wrong passwords. Refusing sign-ins for ' + Math.round(secs / 60) + ' min.');
+      } else hLog('Refused a sign-in: wrong password.');
+      try { conn.send({ t: 'no', reason: 'bad' }); } catch (e) { /* ignore */ }
+      return void setTimeout(() => { try { conn.close(); } catch (e) { /* ignore */ } }, 600);
+    }
+    H.fails = 0; s.authed = true; s.clientFp = cfp; s.lastSeen = Date.now();
+    const proof = await mac(H.cfg.key, transcript('h', who, s.nonce, d.cnonce, hfp, cfp));
+    if (H.viewer && H.viewer !== s) {
+      try { H.viewer.conn.send({ t: 'bye', reason: 'replaced' }); } catch (e) { /* ignore */ }
+      hDropViewer('Another device connected; the earlier one was disconnected.');
+    }
+    H.viewer = s;
+    conn.send({ t: 'ok', mac: proof, info: hInfo() });
+    hLog('A viewer connected.');
+    if (H.cap) hStartCall(s); else if (autoMode()) hAddScreen(false);
+    hRender();
+    return;
+  }
+  if (H.viewer !== s) return;
+  s.lastSeen = Date.now();
+  const frac = v => (typeof v === 'number' && isFinite(v)) ? Math.min(1, Math.max(0, v)).toFixed(5) : null;
+  const int = (v, lo, hi) => (typeof v === 'number' && isFinite(v)) ? Math.min(hi, Math.max(lo, Math.round(v))) : null;
+  const canInput = !H.cfg.viewOnly;
+  const mon = () => (H.cap && H.cap.mon >= 0 ? H.cap.mon : -1);
+  switch (d.t) {
+    case 'p': if (typeof d.ts === 'number') conn.send({ t: 'pp', ts: d.ts }); break;
+    case 'm': { const x = frac(d.x), y = frac(d.y); if (canInput && x && y) hWsSend('m ' + x + ' ' + y + ' ' + mon()); break; }
+    case 'b': {
+      const b = int(d.b, 0, 4), x = frac(d.x), y = frac(d.y);
+      if (!canInput || b === null) break;
+      hWsSend((x && y ? 'm ' + x + ' ' + y + ' ' + mon() + '\n' : '') + 'b ' + b + ' ' + (d.d ? 1 : 0));
+      break;
+    }
+    case 'w': { const dx = int(d.dx, -2400, 2400), dy = int(d.dy, -2400, 2400); if (canInput && dx !== null && dy !== null) hWsSend('w ' + dx + ' ' + dy); break; }
+    case 'k': { const vk = int(d.vk, 1, 254); if (canInput && vk !== null) hWsSend('k ' + vk + ' ' + (d.d ? 1 : 0) + ' ' + (d.e ? 1 : 0)); break; }
+    case 't': if (canInput && typeof d.s === 'string' && d.s.length && d.s.length <= 5000) hWsSend('t ' + b64utf8(d.s)); break;
+    case 'r': hWsSend('r'); break;
+    case 'q': if (typeof d.q === 'string' && QUALITY[d.q]) { H.quality = d.q; hApplyQuality(); hPushInfo(); } break;
+    case 'mon': { const i = int(d.i, 0, H.monitors.length - 1), cap = H.cap; if (i !== null && cap) { cap.mon = i; cap.fixed = true; H.monByLabel[cap.label] = i; hRender(); hPushInfo(); } break; }
+    case 'bye': hDropViewer('Viewer disconnected.'); break;
+  }
+}
+function b64utf8(str) {
+  const bytes = enc.encode(str); let bin = '';
+  for (let i = 0; i < bytes.length; i += 4096) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 4096));
+  return btoa(bin);
+}
+
+function hInfo() {
+  const cap = H.cap;
+  return { screen: SCREEN, live: H.live, sharing: !!cap, auto: autoMode(), w: cap ? cap.w : 0, h: cap ? cap.h : 0, mon: cap ? cap.mon : -1,
+    monitors: H.monitors.length, viewOnly: !!H.cfg.viewOnly, input: H.wsOk, audio: !!H.audio, q: H.quality };
+}
+function hPushInfo() {
+  const v = H.viewer;
+  if (v && v.authed && v.conn.open) { try { v.conn.send({ t: 'info', info: hInfo() }); } catch (e) { /* ignore */ } }
+}
+function hDropViewer(why) {
+  const v = H.viewer;
+  if (!v) return;
+  H.viewer = null; H.idleSince = Date.now();
+  hWsSend('r');
+  try { if (v.call) v.call.close(); } catch (e) { /* ignore */ }
+  try { v.conn.close(); } catch (e) { /* ignore */ }
+  if (why) hLog(why);
+  hRender();
+}
+
+/* ---------- video ---------- */
+function hStartCall(s) {
+  const cap = H.cap;
+  if (!cap || !H.peer || s.call) return;
+  const tracks = [cap.track];
+  if (H.audio && H.audio.readyState === 'live') tracks.push(H.audio);
+  let call = null;
+  try { call = H.peer.call(s.conn.peer, new MediaStream(tracks)); } catch (e) { call = null; }
+  if (!call) { hLog('Couldn\'t start the video stream; the viewer will retry.'); try { s.conn.send({ t: 'bye' }); } catch (e) { /* ignore */ } return hDropViewer(); }
+  s.call = call;
+  const pc = call.peerConnection;
+  // The video runs on its own connection: make sure it ends at the same device that proved it knows the password.
+  const check = () => {
+    const rd = pc.remoteDescription;
+    if (rd && rd.sdp && fpOf(rd) !== s.clientFp) {
+      hLog('Blocked a video connection that failed the security check.');
+      try { call.close(); } catch (e) { /* ignore */ }
+    }
+  };
+  pc.addEventListener('signalingstatechange', check);
+  pc.addEventListener('connectionstatechange', () => { if (pc.connectionState === 'connected') { check(); hApplyQuality(); } });
+  call.on('close', () => { if (s.call === call) s.call = null; });
+  call.on('error', () => { /* handled by close */ });
+}
+function hVideoSender() {
+  const v = H.viewer, pc = v && v.call && v.call.peerConnection;
+  if (!pc) return null;
+  const tr = pc.getTransceivers().find(t => t.receiver && t.receiver.track && t.receiver.track.kind === 'video');
+  return tr ? tr.sender : null;
+}
+async function hApplyQuality() {
+  const sender = hVideoSender(), q = QUALITY[H.quality] || QUALITY.high;
+  if (!sender) return;
+  try {
+    const p = sender.getParameters();
+    if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+    p.encodings[0].maxBitrate = q.bitrate;
+    p.encodings[0].scaleResolutionDownBy = q.scale;
+    p.encodings[0].maxFramerate = q.fps;
+    await sender.setParameters(p);
+  } catch (e) { /* not fatal: the browser picks its own settings */ }
+}
+
+// Starts capturing this window's screen. In automatic mode the browser was started so that it shares
+// without asking; otherwise (or if that fails) the browser shows its own "choose what to share" box.
+async function hAddScreen(byUser) {
+  if (H.sharing || H.dead || H.cap) return false;
+  H.sharing = true;
+  let stream = null;
+  try {
+    const video = { frameRate: { ideal: 30, max: 60 }, displaySurface: 'monitor' };
+    const extra = { monitorTypeSurfaces: 'include', selfBrowserSurface: 'exclude', surfaceSwitching: 'exclude' };
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia(Object.assign({ video, audio: MAIN, systemAudio: 'include' }, extra));
+    } catch (e) {
+      if (e && (e.name === 'NotAllowedError' || e.name === 'InvalidStateError' || e.name === 'AbortError')) {
+        if (byUser) hLog('Screen sharing was cancelled.', true); else H.autoFailed = true;
+        return false;
+      }
+      stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+    }
+    const track = stream.getVideoTracks()[0];
+    const st = track.getSettings();
+    if (st.displaySurface && st.displaySurface !== 'monitor') {
+      stream.getTracks().forEach(t => t.stop());
+      hLog('That was a window or a tab. Please pick a whole screen so the mouse lines up.');
+      return false;
+    }
+    const cap = H.cap = { stream, track, label: track.label, w: st.width || 0, h: st.height || 0, mon: -1, fixed: false, calibrated: false, el: null };
+    if (cap.label in H.monByLabel) { cap.mon = H.monByLabel[cap.label]; cap.calibrated = true; }
+    else cap.mon = hGuessMon(cap);
+    track.addEventListener('ended', () => { if (H.cap === cap) hStopCapture('Screen sharing stopped.'); });
+    const a = stream.getAudioTracks()[0];
+    if (a) { H.audio = a; a.addEventListener('ended', () => { if (H.audio === a) H.audio = null; hRender(); }); }
+    H.autoFailed = false; H.idleSince = Date.now();
+    if (!H.capLogged) hLog('Screen sharing works (' + cap.w + ' x ' + cap.h + (a ? ', with sound).' : ').'));
+    hRender(); hPushInfo();
+    if (H.viewer && !H.viewer.call) hStartCall(H.viewer);
+    if (!cap.calibrated) {
+      await hCalibrate(cap);
+      if (cap.calibrated) H.monByLabel[cap.label] = cap.mon;
+      if (!H.capLogged && H.monitors.length > 1 && cap.mon >= 0) hLog('This is monitor ' + (cap.mon + 1) + (cap.calibrated ? '.' : ' (best guess — change it under the preview if clicks land on the wrong monitor).'));
+      hRender(); hPushInfo();
+    }
+    H.capLogged = true;
+    return true;
+  } catch (e) {
+    if (!byUser) H.autoFailed = true;
+    hLog('Couldn\'t share the screen (' + ((e && e.name) || 'error') + ').');
+    return false;
+  } finally { H.sharing = false; if (H.cfg) hRender(); }
+}
+function hStopCapture(why) {
+  const cap = H.cap;
+  if (!cap) return;
+  H.cap = null;
+  try { cap.stream.getTracks().forEach(t => t.stop()); } catch (e) { /* ignore */ }
+  H.audio = null;
+  if (cap.el) cap.el.remove();
+  const v = H.viewer;
+  if (v && v.call) { try { v.call.close(); } catch (e) { /* ignore */ } v.call = null; }
+  if (why) hLog(why);
+  if (H.cfg) { hRender(); hPushInfo(); }
+}
+
+/* ---------- which monitor is this window's screen? ---------- */
+function hGuessMon(cap) {
+  const mons = H.monitors;
+  if (mons.length <= 1) return mons.length ? 0 : -1;
+  const same = mons.filter(m => m.w === cap.w && m.h === cap.h);
+  if (same.length === 1) return same[0].i;
+  const m = /^screen:(\d+):/.exec(cap.label || '');
+  if (m && Number(m[1]) < mons.length) return Number(m[1]);
+  const prim = mons.find(x => x.primary);
+  return prim ? prim.i : 0;
+}
+async function hGrabFrame(cap) {
+  // One frame of the captured picture. Reads straight from the track, so it also works while this window is minimised.
+  const giveUp = ms => sleep(ms).then(() => null);
+  if (window.MediaStreamTrackProcessor) {
+    const clone = cap.track.clone();
+    try {
+      const reader = new MediaStreamTrackProcessor({ track: clone, maxBufferSize: 1 }).readable.getReader();
+      const r = await Promise.race([reader.read(), giveUp(600)]);
+      reader.cancel().catch(() => {});
+      if (r && r.value) return r.value;
+    } catch (e) { /* fall through to the next way */ }
+    finally { try { clone.stop(); } catch (e) { /* ignore */ } }
+  }
+  if (window.ImageCapture) {
+    try { const bmp = await Promise.race([new ImageCapture(cap.track).grabFrame(), giveUp(600)]); if (bmp) return bmp; } catch (e) { /* fall through */ }
+  }
+  return (cap.el && cap.el.querySelector('video')) || null;
+}
+async function hSample(cap) {
+  // Average colour of a small patch near the top-left corner of the captured picture.
+  let src = null;
+  try {
+    src = await hGrabFrame(cap);
+    if (!src) return null;
+    const c = document.createElement('canvas'); c.width = 4; c.height = 4;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(src, 10, 10, 12, 12, 0, 0, 4, 4);
+    const px = g.getImageData(0, 0, 4, 4).data;
+    let r = 0, gr = 0, b = 0;
+    for (let i = 0; i < px.length; i += 4) { r += px[i]; gr += px[i + 1]; b += px[i + 2]; }
+    return [Math.round(r / 16), Math.round(gr / 16), Math.round(b / 16)];
+  } catch (e) { return null; }
+  finally { if (src && src.close) { try { src.close(); } catch (e) { /* ignore */ } } }
+}
+async function hCalibrate(cap) {
+  // The helper flashes a different coloured square in the corner of each monitor for a moment;
+  // whichever colour shows up in the captured picture tells us which monitor it is.
+  if (cap.fixed || cap.calibrated) return;
+  if (H.monitors.length <= 1) { cap.mon = 0; cap.calibrated = true; return; }
+  if (!H.wsOk) return;
+  await new Promise(res => { H.calWait = res; hWsSend('cal'); setTimeout(res, 1200); });
+  const t0 = performance.now();
+  while (H.cap === cap && performance.now() - t0 < 1900) {
+    await sleep(90);
+    const c = await hSample(cap);
+    if (!c) continue;
+    const k = MARKERS.findIndex(m => Math.abs(m[0] - c[0]) < 50 && Math.abs(m[1] - c[1]) < 50 && Math.abs(m[2] - c[2]) < 50);
+    if (k >= 0 && k < H.monitors.length) { cap.mon = k; cap.calibrated = true; return; }
+  }
+}
+
+/* ---------- start ---------- */
+function hGo() {
+  H.started = true; H.idleSince = Date.now();
+  if (H.ws && H.wsOk) { try { H.ws.send('hello ' + SCREEN); } catch (e) { /* ignore */ } } else if (!H.ws) hWs();
+  hPeer().catch(() => hPeerRestart());
+  setInterval(hWatchdog, 5000);
+  // Try to start sharing straight away. If the browser wants a click first, the button is there.
+  setTimeout(() => { hAddScreen(false); }, 700);
+}
+function hostInit() {
+  show($('view-host'), true);
+  document.title = MAIN ? 'Remote Desktop Host' : 'Remote Desktop Host - screen ' + SCREEN;
+  H.monitors = Array.isArray(HOST.monitors) ? HOST.monitors : [];
+  if (!MAIN) {
+    $('h-tag').textContent = '· screen ' + SCREEN;
+    $('h-sub').textContent = 'This small window shares monitor ' + SCREEN + ' so you can switch to it remotely. Leave it open (minimised is fine). Settings are in the main Remote Desktop Host window.';
+    document.querySelectorAll('.main-only').forEach(el => show(el, false));
+  }
+  hInitSetup();
+  $('h-copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(H.cfg.name || H.cfg.hostId); toast('Host ID copied'); } catch (e) { toast('Select the ID and copy it by hand'); }
+  });
+  $('h-share').addEventListener('click', () => hAddScreen(true));
+  $('h-kick').addEventListener('click', () => { const v = H.viewer; if (v) { try { v.conn.send({ t: 'bye' }); } catch (e) { /* ignore */ } } hDropViewer('You disconnected the viewer.'); });
+  $('h-viewonly').addEventListener('change', e => {
+    H.cfg.viewOnly = e.target.checked;
+    if (H.cfg.viewOnly) hWsSend('r');
+    hSaveCfg().catch(() => {}); hRender(); hPushInfo();
+  });
+  $('h-changepw').addEventListener('click', () => hShowSetup(true));
+  window.addEventListener('beforeunload', () => { hWsSend('r'); });
+  if (!window.crypto || !crypto.subtle || !navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+    show($('h-dash'), true);
+    $('h-dash').textContent = 'This browser can\'t share the screen. Open this page in Chrome or Edge on the PC.';
+    return;
+  }
+  if (validCfg(HOST.config)) { H.cfg = HOST.config; hShowDash(); hGo(); }
+  else if (MAIN) hShowSetup(false);
+  else {
+    // Extra-monitor window opened before the first-time setup was finished: wait for the main window.
+    show($('h-wait'), true);
+    hWs();
+  }
+}
+
+if (HOST) hostInit(); else viewerInit();
+})();
+</script>
+</body>
+</html>
