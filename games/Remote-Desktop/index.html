@@ -58,6 +58,9 @@
     cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9'%3E%3Ccircle cx='4.5' cy='4.5' r='3' fill='white' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E") 4 4, crosshair; }
   #screen { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; pointer-events: none; }
   #stage-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; color: var(--dim); pointer-events: none; }
+  #stage-msg.over { background: rgba(0, 0, 0, .72); color: var(--text); }
+  #rcur { position: absolute; z-index: 2; width: 20px; height: 20px; pointer-events: none;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'%3E%3Cpath d='M1.5 1.5v14.2l3.9-3.4 2.5 5.7 2.5-1.1-2.5-5.6h5.3z' fill='white' stroke='black' stroke-width='1.3' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat; }
   #bar { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: center;
     max-width: calc(100vw - 16px); background: rgba(18, 25, 39, .92); border: 1px solid var(--line); border-radius: 12px; padding: 5px; backdrop-filter: blur(8px); }
   #bar.min > *:not(#bar-toggle) { display: none; }
@@ -109,11 +112,6 @@
   .chip span span { color: var(--dim); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .idbox { display: flex; align-items: center; gap: 8px; background: #0d131e; border: 1px solid var(--line); border-radius: 10px; padding: 8px 8px 8px 14px; }
   .idbox .mono { flex: 1; font-size: 18px; min-width: 0; overflow: hidden; text-overflow: ellipsis; user-select: all; }
-  .screens { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
-  .scr { background: #0d131e; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-  .scr video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000; }
-  .scr .meta { padding: 8px 10px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
-  .scr .meta select { padding: 6px 8px; font-size: 13px; border-radius: 8px; }
   .toggle { display: flex; align-items: center; gap: 10px; margin-top: 12px; cursor: pointer; font-size: 14px; color: var(--text); }
   .toggle input { width: 18px; height: 18px; accent-color: var(--accent); }
   #h-log { background: #0d131e; border: 1px solid var(--line); border-radius: 10px; padding: 8px 11px; font-size: 12.5px; color: var(--dim); max-height: 150px; overflow: auto; }
@@ -131,33 +129,40 @@
       <svg viewBox="0 0 48 48" fill="none"><rect x="4" y="7" width="40" height="27" rx="4" fill="#16233b" stroke="#4f8cff" stroke-width="2.5"/><path d="M17 42h14M24 34v8" stroke="#4f8cff" stroke-width="2.5" stroke-linecap="round"/><path d="M21 14l10 7.5-5 .7 2.6 5-2.2 1.1-2.6-5-3.3 3.6z" fill="#fff"/></svg>
       <h1>Remote Desktop</h1>
     </div>
-    <p class="sub">See and control your PC from this browser.</p>
+    <p class="sub">See and control your PC from this browser, from any network.</p>
     <form id="c-form" autocomplete="off">
       <label for="c-id">Host ID</label>
       <input id="c-id" class="mono" type="text" placeholder="For example JasensPC" maxlength="40" autocapitalize="none" autocorrect="off" spellcheck="false">
       <label for="c-pw">Password</label>
       <input id="c-pw" type="password" placeholder="The password you set on your PC" autocomplete="off">
       <button id="c-go" class="btn primary block" type="submit">Connect</button>
-    </form>
-    <div id="c-status" class="status"></div>
+      <div id="c-status" class="status"></div>
+    <details id="c-addr-box">
+      <summary>Connect by address</summary>
+      <label for="c-addr">Your PC's address (leave empty to find it by Host ID)</label>
+      <input id="c-addr" class="mono" type="text" placeholder="https://some-words.trycloudflare.com" maxlength="200" autocapitalize="none" autocorrect="off" spellcheck="false">
+      <p class="note">Only needed where the network blocks the Host ID lookup. The address is shown in the host page on your PC, and it changes each time the host starts. You still need the Host ID and password.</p>
+    </details>
     <details>
       <summary>First time? Set up your PC</summary>
       <ol>
         <li>On the PC you want to control, get this game's <code>Remote-Desktop</code> folder from the GitHub repo (it's in <code>games</code>).</li>
         <li>Open the <code>host</code> folder and run <code>Start-Host.bat</code>.</li>
-        <li>Choose a <b>Host ID</b> (a name for the PC, like JasensPC) and a password.</li>
-        <li>Leave the windows it opens running (minimised is fine). Every monitor is shared automatically.</li>
-        <li>Back here, type the Host ID and password and press Connect.</li>
+        <li>The first time, it asks to download Cloudflare's free tunnel program — answer <b>Y</b>. That is what lets you reach the PC from other networks.</li>
+        <li>In the page that opens, choose a <b>Host ID</b> (a name for the PC, like JasensPC) and a password.</li>
+        <li>Leave the black host window open (minimised is fine). Back here, type the Host ID and password and press Connect.</li>
       </ol>
-      <p class="note">The PC has to be on, awake and unlocked. The picture goes straight from your PC to this browser, encrypted.</p>
+      <p class="note">The PC has to be on, awake and unlocked. Everything between this browser and your PC is encrypted with a key made from your password.</p>
     </details>
+    </form>
   </div>
 </div>
 
 <!-- ================= VIEWER: session ================= -->
 <div id="view-session" class="hidden">
   <div id="stage" tabindex="0">
-    <video id="screen" autoplay playsinline></video>
+    <canvas id="screen" width="16" height="9"></canvas>
+    <div id="rcur" class="hidden"></div>
     <div id="stage-msg">Waiting for the screen…</div>
   </div>
   <div id="bar">
@@ -170,7 +175,6 @@
     <button class="tb" id="b-paste" title="Paste (Ctrl+V): choose what is copied on this device or on the PC"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="5" width="12" height="16" rx="2"/><path d="M9.5 5V3.5h5V5M9.5 11h5M9.5 15h5"/></svg>Paste</button>
     <button class="tb" id="b-file" title="Send files from this device to the PC's desktop (or drag them onto the screen)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15.5V4M7.5 8.5L12 4l4.5 4.5M5 15.5V19a1 1 0 001 1h12a1 1 0 001-1v-3.5"/></svg>Send file</button>
     <button class="tb" id="b-more" title="Quality and other settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
-    <button class="tb" id="b-sound" title="Sound on or off"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path id="snd-on" d="M15.5 9a4.5 4.5 0 010 6M18 6.5a8 8 0 010 11"/><path id="snd-off" class="hidden" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
     <button class="tb" id="b-full" title="Full screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     <button class="tb" id="b-quit" title="Disconnect" style="color:var(--bad)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
@@ -184,16 +188,13 @@
   <div id="pop-more" class="pop hidden">
     <h3>Picture</h3>
     <select id="s-quality">
+      <option value="auto">Automatic (adjusts to the connection)</option>
       <option value="max">Best picture (fast connection)</option>
       <option value="high">High</option>
       <option value="mid">Balanced</option>
       <option value="low">Low (slow connection)</option>
       <option value="min">Lowest (very slow connection)</option>
     </select>
-    <div id="mon-wrap" class="hidden">
-      <label for="s-mon">Clicks landing on the wrong monitor? Send them to</label>
-      <select id="s-mon"></select>
-    </div>
     <label for="s-text-in">Type text on the PC</label>
     <textarea id="s-text-in" rows="3" placeholder="Paste or write text here, then press Send"></textarea>
     <div class="btnrow"><button class="btn small primary" id="s-text-send">Send text</button></div>
@@ -214,12 +215,12 @@
   <textarea id="kb" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" aria-label="Keyboard input"></textarea>
 </div>
 
-<!-- ================= HOST ================= -->
+<!-- ================= HOST PAGE ================= -->
 <div id="view-host" class="page hidden">
   <div class="card wide">
     <div class="brand">
       <svg viewBox="0 0 48 48" fill="none"><rect x="4" y="7" width="40" height="27" rx="4" fill="#16233b" stroke="#4f8cff" stroke-width="2.5"/><path d="M17 42h14M24 34v8" stroke="#4f8cff" stroke-width="2.5" stroke-linecap="round"/><path d="M21 14l10 7.5-5 .7 2.6 5-2.2 1.1-2.6-5-3.3 3.6z" fill="#fff"/></svg>
-      <h1>Remote Desktop <span id="h-tag" style="color:var(--dim);font-weight:500">· this PC</span></h1>
+      <h1>Remote Desktop <span style="color:var(--dim);font-weight:500">· this PC</span></h1>
     </div>
 
     <!-- setup -->
@@ -237,43 +238,39 @@
       <div id="h-setup-status" class="status"></div>
     </div>
 
-    <div id="h-wait" class="hidden">
-      <p class="sub">Finish the setup in the main Remote Desktop Host window. This one starts by itself afterwards.</p>
-    </div>
-
-    <!-- dashboard -->
+    <!-- status -->
     <div id="h-dash" class="hidden">
-      <p class="sub" id="h-sub">Leave this window open. Close it to stop sharing.</p>
-      <div id="h-dead" class="warnbox hidden">The host helper has stopped, so this window can't do anything. Close it and run <b>Start-Host.bat</b> again.</div>
+      <p class="sub">This page is only the control panel — you can close it. The host itself is the black “Remote Desktop Host” window: leave that one open, and close it to stop.</p>
+      <div id="h-dead" class="warnbox hidden">The host has stopped or was restarted, so this page can't do anything. Run <b>Start-Host.bat</b> again, then reload this page.</div>
 
       <label>Host ID — type this on the device you connect from</label>
       <div class="idbox"><span class="mono" id="h-id-show"></span><button class="btn small" id="h-copy">Copy</button></div>
 
       <div class="chips">
-        <div class="chip"><span class="dot" id="hc-net"></span><span><b>Internet</b><span id="hc-net-t">Starting…</span></span></div>
-        <div class="chip"><span class="dot" id="hc-scr"></span><span><b>Screen</b><span id="hc-scr-t">Not shared yet</span></span></div>
+        <div class="chip"><span class="dot" id="hc-net"></span><span><b>Reachable from outside</b><span id="hc-net-t">Starting…</span></span></div>
+        <div class="chip"><span class="dot" id="hc-look"></span><span><b>Found by its Host ID</b><span id="hc-look-t">Starting…</span></span></div>
         <div class="chip"><span class="dot" id="hc-in"></span><span><b>Mouse and keyboard</b><span id="hc-in-t">Starting…</span></span></div>
         <div class="chip"><span class="dot" id="hc-view"></span><span><b>Viewer</b><span id="hc-view-t">Nobody connected</span></span></div>
       </div>
 
-      <h2>Picture</h2>
-      <div id="h-screens" class="screens"></div>
-      <p class="note hidden" id="h-standby">Nothing is being captured right now. The picture starts by itself the moment someone connects, and stops again when they leave.</p>
-      <div class="btnrow">
-        <button class="btn primary" id="h-share">Share this PC's screen</button>
-        <button class="btn hidden" id="h-kick">Disconnect viewer</button>
-      </div>
-      <p class="note" id="h-share-note">In the box that opens, pick a whole screen (not a window or tab).</p>
+      <div id="h-notunnel" class="warnbox hidden">Cloudflare's tunnel program isn't installed, so nothing outside this PC can connect. Close the host window, run <b>Start-Host.bat</b> again and answer <b>Y</b> when it asks to download it.</div>
 
-      <label class="toggle main-only"><input type="checkbox" id="h-viewonly"> View only — the viewer can watch but not control</label>
+      <div id="h-addr-wrap" class="hidden">
+        <label>This PC's address right now — only for “Connect by address”</label>
+        <div class="idbox"><span class="mono" id="h-addr" style="font-size:13px"></span><button class="btn small" id="h-addr-copy">Copy</button></div>
+        <p class="note">It changes every time the host starts. Normally the Host ID finds it for you. On its own it lets nobody in: the Host ID and password are still needed.</p>
+      </div>
+
+      <div class="btnrow"><button class="btn hidden" id="h-kick">Disconnect viewer</button></div>
+      <label class="toggle"><input type="checkbox" id="h-viewonly"> View only — the viewer can watch but not control</label>
 
       <h2>Activity</h2>
       <div id="h-log"></div>
 
-      <div class="btnrow main-only">
+      <div class="btnrow">
         <button class="btn small" id="h-changepw">Change Host ID or password</button>
       </div>
-      <p class="note" style="margin-top:14px">Won't work while Windows is locked or showing an administrator (UAC) prompt, and can't type into programs running as administrator.</p>
+      <p class="note" style="margin-top:14px">Won't work while Windows is locked or showing an administrator (UAC) prompt, and can't type into programs running as administrator. Sound isn't sent.</p>
     </div>
   </div>
 </div>
@@ -285,23 +282,15 @@
 'use strict';
 
 const HOST = window.RD_HOST || null;
-const PEER_CDNS = [
-  'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js',
-  'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js'
-];
+// A public directory. It is only ever asked one thing: "what is this PC's address right now?"
+const LOOKUP = 'wss://0.peerjs.com/peerjs';
 const PBKDF2_ITERS = 250000;
 const ID_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789';
-const QUALITY = {
-  max:  { bitrate: 20000000, scale: 1,   fps: 60 },
-  high: { bitrate: 8000000,  scale: 1,   fps: 30 },
-  mid:  { bitrate: 3000000,  scale: 1,   fps: 30 },
-  low:  { bitrate: 1000000,  scale: 1.5, fps: 24 },
-  min:  { bitrate: 400000,   scale: 2,   fps: 15 }
-};
+const QUALITIES = ['auto', 'max', 'high', 'mid', 'low', 'min'];
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const enc = new TextEncoder();
+const enc = new TextEncoder(), dec = new TextDecoder();
 const hex = buf => Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
 const unhex = s => new Uint8Array((s.match(/../g) || []).map(h => parseInt(h, 16)));
 const randHex = n => hex(crypto.getRandomValues(new Uint8Array(n)));
@@ -325,7 +314,7 @@ function toast(msg, ms) {
   toastTimer = setTimeout(() => { t.style.opacity = '0'; setTimeout(() => show(t, false), 260); }, ms || 2600);
 }
 
-/* ---------------- crypto: password -> key, mutual proof bound to the WebRTC certificates ---------------- */
+/* ---------------- crypto: password -> key; both sides prove they know it; then every message is sealed ---------------- */
 async function deriveKey(hostId, password) {
   const base = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits(
@@ -338,52 +327,25 @@ async function macOk(keyHex, text, macHex) {
   if (typeof macHex !== 'string' || !/^[0-9a-f]{64}$/.test(macHex)) return false;
   return crypto.subtle.verify('HMAC', await hmacKey(keyHex), unhex(macHex), enc.encode(text));
 }
-function fpOf(desc) {
-  const m = desc && desc.sdp && desc.sdp.match(/a=fingerprint:(\S+)\s+([0-9A-Fa-f:]+)/);
-  return m ? (m[1] + ' ' + m[2]).toUpperCase() : '';
-}
 const ID_RE = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
 const cleanId = s => String(s || '').trim().toLowerCase().replace(/\s+/g, '');
 const validId = id => id.length >= 3 && id.length <= 40 && ID_RE.test(id);
-// Host IDs share one public directory with every other PeerJS app, so ours get their own prefix.
-// Every monitor of the PC has its own little host window, so each gets its own address.
-const peerIdOf = (hostId, screen) => (screen > 1 ? 'rdsk' + screen + '-' : 'rdsk-') + hostId;
-const transcript = (role, hostId, nonce, cnonce, hostFp, clientFp) => ['rd1', role, hostId, nonce, cnonce, hostFp, clientFp].join('|');
-
-/* ---------------- PeerJS ---------------- */
-function loadScript(src) {
-  return new Promise((res, rej) => {
-    const s = document.createElement('script');
-    s.src = src; s.onload = res; s.onerror = () => { s.remove(); rej(new Error('load failed')); };
-    document.head.appendChild(s);
-  });
+// An address the PC can be reached at: https anywhere, plain http only on this same computer (for testing).
+const ADDR_RE = /^(https:\/\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?|http:\/\/(127\.0\.0\.1|localhost)(:\d{1,5})?)$/;
+function cleanAddr(s) {
+  s = String(s || '').trim().toLowerCase();
+  if (!s) return '';
+  if (!/^https?:\/\//.test(s)) s = 'https://' + s;
+  s = s.replace(/^(https?:\/\/[^\/?#]+).*$/, '$1');
+  return ADDR_RE.test(s) ? s : null;
 }
-async function loadPeerJs() {
-  if (window.Peer) return;
-  for (const u of PEER_CDNS) {
-    try { await loadScript(u); if (window.Peer) return; } catch (e) { /* try the next one */ }
-  }
-  throw new Error("Couldn't load the connection library. Check the internet connection.");
-}
-function rtcConfig(cert) {
-  const d = (window.peerjs && window.peerjs.util && window.peerjs.util.defaultConfig) || {};
-  return {
-    iceServers: d.iceServers || [
-      { urls: 'stun:stun.l.google.com:19302' },
-      { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' }
-    ],
-    sdpSemantics: 'unified-plan',
-    certificates: [cert]
-  };
-}
-const newCert = days => RTCPeerConnection.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256', expires: days * 86400000 });
 
 /* =====================================================================================================
    VIEWER
    ===================================================================================================== */
-const V = { peer: null, conn: null, call: null, hostId: '', keyHex: '', hostFp: '', clientFp: '', nonce: '', cnonce: '',
-  authed: false, sentAuth: false, pendingCall: null, info: null, busy: false, retryLeft: 0, retryTimer: 0, connTimer: 0,
-  pingTimer: 0, lastPong: 0, gen: 0, screen: 1, switching: false };
+const V = { link: null, look: null, hostId: '', keyHex: '', addr: '', manual: '', authed: false, info: null, busy: false,
+  retryLeft: 0, retryTimer: 0, connTimer: 0, pingTimer: 0, lastPong: 0, gen: 0,
+  hasFrame: false, frames: 0, fps: 0, ping: null, ctx: null, cur: null, touch: false };
 
 function vSetStatus(text, kind) {
   const el = $('c-status');
@@ -396,41 +358,35 @@ function vSetBusy(on) {
   V.busy = on;
   $('c-go').textContent = on ? 'Cancel' : 'Connect';
   $('c-go').classList.toggle('primary', !on);
-  $('c-id').disabled = on; $('c-pw').disabled = on;
+  $('c-id').disabled = on; $('c-pw').disabled = on; $('c-addr').disabled = on;
 }
 function vShow(which) {
   show($('view-connect'), which === 'connect');
   show($('view-session'), which === 'session');
 }
 
-function vCleanup(keepView) {
+function vCleanup() {
   V.gen++;
   vTransferAbortAll();
   clearTimeout(V.connTimer); clearInterval(V.pingTimer); clearTimeout(V.retryTimer);
-  const peer = V.peer, conn = V.conn, wasAuthed = V.authed;
-  V.peer = null; V.conn = null; V.call = null; V.pendingCall = null; V.authed = false; V.sentAuth = false; V.info = null;
-  const destroy = () => { try { if (peer) peer.destroy(); } catch (e) { /* already gone */ } };
-  if (peer && wasAuthed && conn && conn.open) {
-    // Say goodbye first so the PC lets go of the mouse and keyboard straight away.
-    try { conn.send({ t: 'bye' }); } catch (e) { /* ignore */ }
-    setTimeout(destroy, 250);
-  } else destroy();
-  const v = $('screen');
-  try { v.srcObject = null; } catch (e) { /* ignore */ }
-  if (keepView) return;
+  const L = V.link, look = V.look;
+  V.link = null; V.look = null; V.authed = false; V.info = null; V.hasFrame = false; V.cur = null; V.ping = null;
+  if (look) { try { look.close(); } catch (e) { /* already gone */ } }
+  if (L) {
+    const close = () => { try { L.ws.close(); } catch (e) { /* already gone */ } };
+    if (L.authed && L.ws.readyState === 1) {
+      // Say goodbye first so the PC lets go of the mouse and keyboard straight away.
+      linkSend(L, 1, enc.encode('{"t":"bye"}')).then(() => setTimeout(close, 150));
+    } else close();
+  }
+  $('stage').style.cursor = '';
+  show($('rcur'), false);
   vClosePops();
   if (document.fullscreenElement) { try { document.exitFullscreen(); } catch (e) { /* ignore */ } }
 }
 
-// A problem while connecting. Retries quietly if we were reconnecting, otherwise shows the message.
+// A problem while connecting. Retries quietly if there are tries left, otherwise shows the message.
 function vFail(msg, fatal) {
-  if (V.switching && !fatal && V.keyHex && V.screen !== 1) {
-    // That monitor's window on the PC didn't answer: go back to the main screen rather than dropping out.
-    V.screen = 1;
-    toast('That screen did not answer — back to screen 1');
-    return vStart(V.hostId, null, V.keyHex, true);
-  }
-  V.switching = false;
   vCleanup(); vShow('connect');
   if (!fatal && V.retryLeft > 0 && V.keyHex) return vScheduleRetry(msg);
   V.retryLeft = 0;
@@ -439,131 +395,260 @@ function vFail(msg, fatal) {
 }
 // The session dropped after it was working.
 function vLost(msg, fatal) {
-  V.switching = false;
   vCleanup(); vShow('connect');
   if (!fatal && V.keyHex) { V.retryLeft = 3; return vScheduleRetry(msg); }
   V.retryLeft = 0; vSetBusy(false); vSetStatus(msg, fatal ? 'err' : '');
 }
 function vScheduleRetry(msg) {
   V.retryLeft--;
-  vSetBusy(true); vSetStatus(msg + ' Reconnecting…', 'busy');
-  V.retryTimer = setTimeout(() => vStart(V.hostId, null, V.keyHex), 2500);
+  vSetBusy(true); vSetStatus(msg + ' Trying again…', 'busy');
+  V.retryTimer = setTimeout(() => vStart(V.hostId, null, V.keyHex), 3000);
 }
 function vCancel() {
-  V.retryLeft = 0; V.switching = false; vCleanup(); vShow('connect'); vSetBusy(false); vSetStatus('');
+  V.retryLeft = 0; vCleanup(); vShow('connect'); vSetBusy(false); vSetStatus('');
 }
 
-function vSwitch(k) {
-  if (!V.keyHex || !(k >= 1) || k === V.screen) return;
-  V.screen = k; V.switching = true; V.retryLeft = 0;
-  const msg = $('stage-msg');
-  msg.textContent = 'Switching to screen ' + k + '…'; show(msg, true);
-  $('s-dot').className = 'dot'; $('s-text').textContent = 'Switching…';
-  vStart(V.hostId, null, V.keyHex, true);
+const vSavedAddr = hostId => { try { return cleanAddr(localStorage.getItem('rd.addr.' + hostId)) || ''; } catch (e) { return ''; } };
+function coded(code) { const e = new Error(code); e.code = code; return e; }
+function vExplain(e) {
+  switch (e && e.code) {
+    case 'offline': return 'Can\'t find that PC. Check the Host ID, and that the host is running on the PC.';
+    case 'blocked': return 'This network blocks the service that looks up your PC by its Host ID. If you know the PC\'s address, open “Connect by address” below.';
+    case 'silent': return 'The lookup service didn\'t answer.';
+    case 'notunnel': return 'Your PC answered, but it has no internet address yet. Check the host window on the PC.';
+    default: return (e && e.message) || String(e);
+  }
 }
 
-async function vStart(hostId, password, keyHex, keepView) {
-  vCleanup(keepView);
+// Asks the PC, through the public directory, where it can be reached right now.
+function vLookup(hostId) {
+  return new Promise((res, rej) => {
+    const target = 'rdh2-' + hostId;
+    let ws, opened = false, done = false, timer = 0, beat = 0;
+    const finish = (fn, v) => {
+      if (done) return;
+      done = true; clearTimeout(timer); clearInterval(beat);
+      try { ws.close(); } catch (e) { /* ignore */ }
+      if (V.look === ws) V.look = null;
+      fn(v);
+    };
+    try { ws = new WebSocket(LOOKUP + '?key=peerjs&id=rdv-' + randHex(8) + '&token=' + randHex(6) + '&version=1.5.4'); }
+    catch (e) { return rej(coded('blocked')); }
+    V.look = ws;
+    timer = setTimeout(() => finish(rej, coded(opened ? 'silent' : 'blocked')), 14000);
+    beat = setInterval(() => { if (ws.readyState === 1) ws.send('{"type":"HEARTBEAT"}'); }, 5000);
+    ws.onmessage = e => {
+      let m;
+      try { m = JSON.parse(e.data); } catch (err) { return; }
+      if (!m || typeof m !== 'object') return;
+      if (m.type === 'OPEN') {
+        opened = true;
+        // The directory only passes on messages shaped like its own "offer" and "answer", so the question
+        // and the PC's reply travel in the text field of that shape.
+        const cid = 'dc_' + randHex(5);
+        ws.send(JSON.stringify({ type: 'OFFER', dst: target,
+          payload: { sdp: { type: 'offer', sdp: 'v=0\r\na=rd2\r\n' }, type: 'data', connectionId: cid, label: cid, reliable: true, serialization: 'json' } }));
+      }
+      else if (m.type === 'ANSWER' && m.src === target && m.payload && m.payload.sdp && typeof m.payload.sdp.sdp === 'string') {
+        const hit = /a=rd2:([^\r\n]*)/.exec(m.payload.sdp.sdp);
+        if (!hit) return;
+        const a = cleanAddr(hit[1]);
+        // An address learned this way is only accepted if it is one of Cloudflare's tunnel addresses.
+        if (a && /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(a)) finish(res, a); else finish(rej, coded('notunnel'));
+      }
+      else if (m.type === 'EXPIRE' && m.src === target) finish(rej, coded('offline'));
+      else if (m.type === 'ERROR' || m.type === 'ID-TAKEN') finish(rej, coded('silent'));
+    };
+    ws.onerror = () => finish(rej, coded(opened ? 'silent' : 'blocked'));
+    ws.onclose = () => finish(rej, coded(opened ? 'silent' : 'blocked'));
+  });
+}
+
+async function vStart(hostId, password, keyHex) {
+  vCleanup();
   const gen = V.gen;
   V.hostId = hostId;
   vSetBusy(true); vSetStatus('Getting ready…', 'busy');
   try {
-    if (!window.crypto || !crypto.subtle || !window.RTCPeerConnection) throw new Error('This browser or page can\'t make a secure connection. Open it over https in a modern browser.');
+    if (!window.crypto || !crypto.subtle || !window.WebSocket) throw new Error('This browser or page can\'t make a secure connection. Open it over https in a modern browser.');
     V.keyHex = keyHex || await deriveKey(hostId, password);
-    await loadPeerJs();
-    const cert = await newCert(30);
     if (gen !== V.gen) return;
-    const peer = V.peer = new window.Peer({ config: rtcConfig(cert) });
-    V.connTimer = setTimeout(() => { if (gen === V.gen && !V.authed) vFail('Timed out. The PC may be off, or this network is blocking the connection.'); }, 35000);
-    peer.on('open', () => {
-      if (peer !== V.peer) return;
+    let addr = V.manual;
+    if (!addr) {
       vSetStatus('Looking for your PC…', 'busy');
-      const conn = V.conn = peer.connect(peerIdOf(hostId, V.screen), { reliable: true, serialization: 'json' });
-      conn.on('data', d => { if (conn === V.conn) vOnData(conn, d).catch(() => vFail('Something went wrong while signing in.')); });
-      conn.on('close', () => {
-        if (conn !== V.conn) return;
-        if (V.authed) vLost('Disconnected from the PC.'); else vFail('The PC closed the connection.');
-      });
-      conn.on('error', () => { /* 'close' follows */ });
-    });
-    peer.on('call', call => {
-      if (peer !== V.peer || call.peer !== peerIdOf(V.hostId, V.screen)) { try { call.close(); } catch (e) { /* ignore */ } return; }
-      if (V.authed) vAnswer(call); else V.pendingCall = call;
-    });
-    peer.on('disconnected', () => { if (peer === V.peer && !peer.destroyed) { try { peer.reconnect(); } catch (e) { /* ignore */ } } });
-    peer.on('error', err => {
-      if (peer !== V.peer || V.authed) return;   // once connected, only a dropped data channel ends the session
-      const t = err && err.type;
-      if (t === 'peer-unavailable') vFail("Can't find that PC. Check the Host ID, and that the host is running on the PC.");
-      else vFail('Couldn\'t connect (' + (t || 'error') + ').');
-    });
+      try { addr = await vLookup(hostId); }
+      catch (e) {
+        if (gen !== V.gen) return;
+        // The lookup is blocked here, but the address from last time may still be good.
+        const saved = e.code === 'blocked' ? vSavedAddr(hostId) : '';
+        if (!saved) throw e;
+        addr = saved;
+      }
+    }
+    if (gen !== V.gen) return;
+    V.addr = addr;
+    vSetStatus('Found your PC. Connecting…', 'busy');
+    vOpen(addr, gen);
   } catch (e) {
-    if (gen === V.gen) vFail((e && e.message) || String(e));
+    if (gen === V.gen) vFail(vExplain(e), !!(e && (e.code === 'offline' || e.code === 'blocked')) && V.retryLeft <= 0);
   }
 }
 
-async function vOnData(conn, d) {
-  if (!d || typeof d !== 'object') return;
-  if (!V.authed) {
-    if (d.t === 'hello' && typeof d.nonce === 'string' && d.nonce.length <= 64 && !V.sentAuth) {
-      V.sentAuth = true;
-      const pc = conn.peerConnection;
-      const cfp = fpOf(pc.localDescription), hfp = fpOf(pc.remoteDescription);
-      if (!cfp || !hfp) return vFail('Couldn\'t verify the connection.');
-      V.hostFp = hfp; V.clientFp = cfp; V.nonce = d.nonce; V.cnonce = randHex(16);
-      vSetStatus('Signing in…', 'busy');
-      const m = await mac(V.keyHex, transcript('c', V.hostId + '#' + V.screen, V.nonce, V.cnonce, hfp, cfp));
-      if (conn === V.conn) conn.send({ t: 'auth', cnonce: V.cnonce, mac: m });
-    } else if (d.t === 'ok' && V.sentAuth) {
-      const good = await macOk(V.keyHex, transcript('h', V.hostId + '#' + V.screen, V.nonce, V.cnonce, V.hostFp, V.clientFp), d.mac);
-      if (conn !== V.conn) return;
+function vOpen(addr, gen) {
+  const host = addr.replace(/^https?:\/\//, '');
+  const cantReach = 'Found your PC, but this network can\'t reach its address (' + host + '). The network is probably blocking it.';
+  let ws;
+  try { ws = new WebSocket(addr.replace(/^http/, 'ws') + '/v'); }
+  catch (e) { return vFail('That address can\'t be opened from this page.', true); }
+  ws.binaryType = 'arraybuffer';
+  const L = V.link = { ws, opened: false, authed: false, nonce: '', cnonce: '', txEnc: null, txMac: null, rxEnc: null, rxMac: null,
+    txSeq: 0, rxSeq: 0, txChain: Promise.resolve(), rxChain: Promise.resolve(), txPending: 0 };
+  V.connTimer = setTimeout(() => { if (gen === V.gen && !L.authed) vFail(L.opened ? 'Your PC didn\'t finish signing in.' : cantReach); }, 20000);
+  ws.onopen = () => { L.opened = true; if (L === V.link) vSetStatus('Signing in…', 'busy'); };
+  ws.onmessage = e => {
+    if (L !== V.link) return;
+    L.rxChain = L.rxChain.then(() => vOnMessage(L, e.data)).catch(() => { if (L === V.link) vLost('Lost the connection to the PC.'); });
+  };
+  ws.onclose = () => {
+    if (L !== V.link) return;
+    if (L.authed) vLost('Disconnected from the PC.');
+    else vFail(L.opened ? 'The PC closed the connection.' : cantReach);
+  };
+  ws.onerror = () => { /* 'close' follows */ };
+}
+
+// Every message after sign-in is encrypted (AES-256) and signed with keys both sides worked out from the
+// password, plus a running counter, so nothing in between can read, change, replay or reorder them.
+function seqHead(seq, extra) {
+  const b = new Uint8Array(8 + extra), dv = new DataView(b.buffer);
+  dv.setUint32(0, Math.floor(seq / 4294967296)); dv.setUint32(4, seq >>> 0);
+  return b;
+}
+function linkSend(L, type, body) {
+  if (!L.authed || L.ws.readyState !== 1) return Promise.resolve(false);
+  L.txPending++;
+  L.txChain = L.txChain.then(async () => {
+    try {
+      const plain = new Uint8Array(body.length + 1);
+      plain[0] = type; plain.set(body, 1);
+      const iv = crypto.getRandomValues(new Uint8Array(16));
+      const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CBC', iv }, L.txEnc, plain));
+      const signed = seqHead(L.txSeq, 16 + ct.length);
+      signed.set(iv, 8); signed.set(ct, 24);
+      const tag = new Uint8Array(await crypto.subtle.sign('HMAC', L.txMac, signed));
+      L.txSeq++;
+      const out = new Uint8Array(16 + ct.length + 32);
+      out.set(iv, 0); out.set(ct, 16); out.set(tag, 16 + ct.length);
+      if (L.ws.readyState === 1) L.ws.send(out);
+      return true;
+    } catch (e) { return false; }
+    finally { L.txPending--; }
+  });
+  return L.txChain;
+}
+async function linkOpen(L, buf) {
+  const msg = new Uint8Array(buf), n = msg.length - 32;
+  if (msg.length < 64 || (msg.length - 48) % 16) throw new Error('bad message');
+  const signed = seqHead(L.rxSeq, n);
+  signed.set(msg.subarray(0, n), 8);
+  if (!await crypto.subtle.verify('HMAC', L.rxMac, msg.subarray(n), signed)) throw new Error('bad message');
+  L.rxSeq++;
+  return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-CBC', iv: msg.subarray(0, 16) }, L.rxEnc, msg.subarray(16, n)));
+}
+function vSend(o) {
+  const L = V.link;
+  if (L && L.authed) linkSend(L, 1, enc.encode(JSON.stringify(o)));
+}
+
+async function vOnMessage(L, data) {
+  if (typeof data === 'string') {
+    if (L.authed) return;
+    let d;
+    try { d = JSON.parse(data); } catch (e) { return; }
+    if (!d || typeof d !== 'object') return;
+    if (d.t === 'hello' && typeof d.nonce === 'string' && /^[0-9a-f]{16,64}$/.test(d.nonce) && !L.nonce) {
+      L.nonce = d.nonce; L.cnonce = randHex(16);
+      const m = await mac(V.keyHex, 'rd2|c|' + V.hostId + '|' + L.nonce + '|' + L.cnonce);
+      if (L === V.link) L.ws.send(JSON.stringify({ t: 'auth', cnonce: L.cnonce, mac: m }));
+    } else if (d.t === 'ok' && L.nonce) {
+      const good = await macOk(V.keyHex, 'rd2|h|' + V.hostId + '|' + L.nonce + '|' + L.cnonce, d.mac);
+      if (L !== V.link) return;
       if (!good) return vFail('Security check failed: whatever answered is not your PC. Disconnected.', true);
-      V.authed = true; V.retryLeft = 0; V.switching = false; V.info = d.info || {};
+      const base = await hmacKey(V.keyHex);
+      const sub = async label => new Uint8Array(await crypto.subtle.sign('HMAC', base, enc.encode('rd2|key|' + label + '|' + L.nonce + '|' + L.cnonce)));
+      const sign = { name: 'HMAC', hash: 'SHA-256' };
+      L.txEnc = await crypto.subtle.importKey('raw', await sub('c-enc'), 'AES-CBC', false, ['encrypt']);
+      L.txMac = await crypto.subtle.importKey('raw', await sub('c-mac'), sign, false, ['sign']);
+      L.rxEnc = await crypto.subtle.importKey('raw', await sub('h-enc'), 'AES-CBC', false, ['decrypt']);
+      L.rxMac = await crypto.subtle.importKey('raw', await sub('h-mac'), sign, false, ['verify']);
+      if (L !== V.link) return;
+      L.authed = true; V.authed = true; V.retryLeft = 0;
       clearTimeout(V.connTimer);
-      try { localStorage.setItem('rd.hostId', $('c-id').value.trim() || V.hostId); } catch (e) { /* storage may be blocked */ }
+      try {
+        localStorage.setItem('rd.hostId', $('c-id').value.trim() || V.hostId);
+        localStorage.setItem('rd.addr.' + V.hostId, V.addr);
+      } catch (e) { /* storage may be blocked */ }
       vEnterSession();
-      if (V.pendingCall) { const c = V.pendingCall; V.pendingCall = null; vAnswer(c); }
     } else if (d.t === 'no') {
       if (d.reason === 'locked') vFail('Too many wrong passwords. The PC is refusing sign-ins for ' + vWait(d.wait) + '.', true);
       else vFail('Wrong password.', true);
     }
     return;
   }
-  if (d.t === 'pp' && typeof d.ts === 'number') { V.lastPong = performance.now(); vRenderStat(Math.max(0, Math.round(performance.now() - d.ts))); }
-  else if (d.t === 'info' && d.info) { V.info = d.info; vRenderInfo(); }
+  if (!L.authed) return;
+  const p = await linkOpen(L, data);
+  if (L !== V.link || !p.length) return;
+  if (p[0] === 2) return vFrame(L, p);
+  if (p[0] !== 1) return;
+  let d;
+  try { d = JSON.parse(dec.decode(p.subarray(1))); } catch (e) { return; }
+  if (!d || typeof d !== 'object') return;
+  if (d.t === 'pp' && typeof d.ts === 'number') { V.lastPong = performance.now(); V.ping = Math.max(0, Math.round(performance.now() - d.ts)); vRenderStat(); }
+  else if (d.t === 'info' && d.info && typeof d.info === 'object') { V.info = d.info; vRenderInfo(); }
+  else if (d.t === 'cur') { V.cur = d; vRenderCursor(); }
   else if (d.t === 'xr' && typeof d.id === 'string') vTransferReply(d);
-  else if (d.t === 'bye') { vLost(d.reason === 'replaced' ? 'Another device connected to the PC, so this one was disconnected.' : 'The PC ended the session.', true); }
+  else if (d.t === 'bye') {
+    vLost(d.reason === 'replaced' ? 'Another device connected to the PC, so this one was disconnected.'
+      : d.reason === 'settings' ? 'The Host ID or password was changed on the PC.' : 'The PC ended the session.', true);
+  }
 }
 const vWait = s => { s = Math.max(1, Number(s) || 60); return s >= 120 ? Math.round(s / 60) + ' minutes' : s + ' seconds'; };
 
-function vAnswer(call) {
-  V.call = call;
-  call.answer();
-  call.on('stream', stream => {
-    if (call !== V.call) return;
-    if (fpOf(call.peerConnection.remoteDescription) !== V.hostFp) {
-      try { call.close(); } catch (e) { /* ignore */ }
-      return vLost('Security check failed on the video connection. Disconnected.', true);
-    }
-    try {
-      call.peerConnection.getReceivers().forEach(r => {
-        if ('playoutDelayHint' in r) r.playoutDelayHint = 0;
-        if ('jitterBufferTarget' in r) r.jitterBufferTarget = 0;
-      });
-    } catch (e) { /* latency hints are optional */ }
-    const v = $('screen');
-    if (v.srcObject !== stream) v.srcObject = stream;
-    v.muted = false;
-    const p = v.play();
-    if (p && p.catch) p.catch(() => { v.muted = true; v.play().catch(() => {}); vRenderSound(); });
-    vRenderSound(); vRenderInfo();
-  });
-  call.on('close', () => { if (call === V.call) { V.call = null; $('screen').srcObject = null; vRenderInfo(); } });
-  call.on('error', () => { /* handled by close */ });
-}
-
-function vSend(o) {
-  if (V.authed && V.conn && V.conn.open) { try { V.conn.send(o); } catch (e) { /* dropped; close handler deals with it */ } }
+/* ---------- the picture: the PC sends only the parts of the screen that changed, as small JPEGs ---------- */
+const decodeJpeg = window.createImageBitmap
+  ? u8 => createImageBitmap(new Blob([u8], { type: 'image/jpeg' }))
+  : u8 => new Promise((res, rej) => {
+      const url = URL.createObjectURL(new Blob([u8], { type: 'image/jpeg' })), im = new Image();
+      im.onload = () => { URL.revokeObjectURL(url); res(im); };
+      im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('picture')); };
+      im.src = url;
+    });
+async function vFrame(L, p) {
+  const dv = new DataView(p.buffer, p.byteOffset, p.byteLength);
+  if (p.length < 12) throw new Error('short');
+  const id = dv.getUint32(1), W = dv.getUint16(6), H = dv.getUint16(8), n = dv.getUint16(10);
+  const jobs = [];
+  let off = 12;
+  for (let i = 0; i < n; i++) {
+    if (off + 12 > p.length) throw new Error('short');
+    const x = dv.getUint16(off), y = dv.getUint16(off + 2), w = dv.getUint16(off + 4), h = dv.getUint16(off + 6), len = dv.getUint32(off + 8);
+    off += 12;
+    if (off + len > p.length) throw new Error('short');
+    jobs.push(decodeJpeg(p.subarray(off, off + len)).then(img => ({ x, y, w, h, img })));
+    off += len;
+  }
+  const parts = await Promise.all(jobs);
+  if (L === V.link && W > 0 && H > 0) {
+    const cv = $('screen');
+    if (cv.width !== W || cv.height !== H || !V.ctx) { cv.width = W; cv.height = H; V.ctx = cv.getContext('2d', { alpha: false }); vRenderCursor(); }
+    for (const q of parts) V.ctx.drawImage(q.img, q.x, q.y, q.w, q.h);
+    // Tell the PC this one is on screen. It never sends more than a few pictures ahead, so a slow
+    // connection gets fewer, fresher pictures instead of a growing delay.
+    vSend({ t: 'ack', n: id });
+    V.frames++;
+    if (!V.hasFrame) { V.hasFrame = true; vRenderInfo(); }
+  }
+  for (const q of parts) { if (q.img.close) q.img.close(); }
 }
 
 function vEnterSession() {
@@ -571,58 +656,59 @@ function vEnterSession() {
   $('c-pw').value = '';
   vShow('session');
   $('bar').classList.remove('min');
-  V.lastPong = performance.now();
-  vRenderStat(null); vRenderInfo(); vRenderSound();
+  V.lastPong = performance.now(); V.frames = 0; V.fps = 0; V.ping = null;
+  vRenderStat(); vRenderInfo();
   $('stage').focus();
   clearInterval(V.pingTimer);
+  let tick = 0;
   V.pingTimer = setInterval(() => {
-    vSend({ t: 'p', ts: performance.now() });
+    V.fps = V.frames; V.frames = 0;
+    if (++tick % 2 === 0) vSend({ t: 'p', ts: performance.now() });
     if (performance.now() - V.lastPong > 9000) { $('s-dot').className = 'dot bad'; $('s-text').textContent = 'No response…'; }
+    else vRenderStat();
     if (performance.now() - V.lastPong > 25000) vLost('Lost the connection to the PC.');
-  }, 2000);
+  }, 1000);
   vSend({ t: 'p', ts: performance.now() });
+  const q = $('s-quality').value;
+  if (q !== 'auto' && QUALITIES.includes(q)) vSend({ t: 'q', q });
 }
 
-function vRenderStat(ms) {
+function vRenderStat() {
+  const ms = V.ping, cv = $('screen');
   $('s-dot').className = 'dot ' + (ms == null ? '' : ms < 200 ? 'ok' : ms < 600 ? '' : 'bad');
-  const v = $('screen');
-  const res = v.videoWidth ? '  ·  ' + v.videoWidth + '×' + v.videoHeight : '';
-  $('s-text').textContent = ms == null ? 'Connected' : ms + ' ms' + res;
-}
-function vRenderSound() {
-  const v = $('screen');
-  const hasAudio = !!(v.srcObject && v.srcObject.getAudioTracks().length);
-  show($('b-sound'), hasAudio);
-  show($('snd-on'), !v.muted); show($('snd-off'), v.muted);
+  $('s-text').textContent = ms == null ? 'Connected' : ms + ' ms' + (V.hasFrame ? '  ·  ' + cv.width + '×' + cv.height + '  ·  ' + V.fps + ' fps' : '');
 }
 function vRenderInfo() {
-  const info = V.info || {};
-  const live = (Array.isArray(info.live) ? info.live : []).filter(k => typeof k === 'number' && k >= 1 && k <= 16);
-  if (!live.includes(V.screen)) live.push(V.screen);
-  live.sort((x, y) => x - y);
+  const info = V.info || {}, mons = Array.isArray(info.mons) ? info.mons.slice(0, 16) : [];
   const sel = $('s-screen');
   if (document.activeElement !== sel) {
     sel.textContent = '';
-    live.forEach(k => { const o = document.createElement('option'); o.value = String(k); o.textContent = 'Screen ' + k; sel.appendChild(o); });
-    sel.value = String(V.screen);
+    mons.forEach((m, i) => { const o = document.createElement('option'); o.value = String(i); o.textContent = 'Screen ' + (i + 1) + (m && m.p ? ' (main)' : ''); sel.appendChild(o); });
+    if (info.scr >= 0) sel.value = String(info.scr);
   }
-  show(sel, live.length > 1);
-  const monSel = $('s-mon');
-  if (document.activeElement !== monSel) {
-    monSel.textContent = '';
-    for (let i = 0; i < (info.monitors || 0); i++) { const o = document.createElement('option'); o.value = String(i); o.textContent = 'Monitor ' + (i + 1); monSel.appendChild(o); }
-    if (info.mon >= 0) monSel.value = String(info.mon);
-  }
-  show($('mon-wrap'), (info.monitors || 0) > 1);
-  if (QUALITY[info.q] && document.activeElement !== $('s-quality')) $('s-quality').value = info.q;
+  show(sel, mons.length > 1);
+  if (QUALITIES.includes(info.q) && document.activeElement !== $('s-quality')) $('s-quality').value = info.q;
   const badge = $('s-badge');
-  const text = info.viewOnly ? 'View only' : (info.input === false ? 'Mouse/keyboard unavailable' : '');
-  badge.textContent = text; show(badge, !!text);
+  badge.textContent = info.viewOnly ? 'View only' : ''; show(badge, !!info.viewOnly);
   const msg = $('stage-msg');
-  const hasVideo = !!$('screen').srcObject;
-  msg.textContent = (info.sharing || info.auto) ? 'Waiting for the screen…'
-    : 'Connected, but the PC is not sharing its screen yet. On the PC, press the Share button in the host window.';
-  show(msg, !hasVideo);
+  msg.textContent = info.blocked
+    ? 'The PC is showing its lock screen or an administrator prompt. Windows doesn\'t let those be seen or controlled from here.'
+    : 'Waiting for the screen…';
+  msg.classList.toggle('over', !!info.blocked);
+  show(msg, !!info.blocked || !V.hasFrame);
+}
+// With a mouse, this device's own pointer is the pointer (it just borrows the PC's shape, so it never lags).
+// On a touch screen there is no pointer, so a small arrow shows where the PC's pointer is.
+const CURSORS = ['default', 'text', 'wait', 'crosshair', 'nwse-resize', 'nesw-resize', 'ew-resize', 'ns-resize', 'move', 'not-allowed', 'pointer', 'progress', 'help'];
+function vRenderCursor() {
+  const d = V.cur, el = $('rcur');
+  if (!d) return show(el, false);
+  if (CURSORS.includes(d.c)) $('stage').style.cursor = d.c;
+  if (!V.touch || !d.in || typeof d.x !== 'number' || typeof d.y !== 'number') return show(el, false);
+  const r = vidRect();
+  el.style.left = (r.x + Math.min(1, Math.max(0, d.x)) * r.w) + 'px';
+  el.style.top = (r.y + Math.min(1, Math.max(0, d.y)) * r.h) + 'px';
+  show(el, true);
 }
 
 /* ---------- viewer input ---------- */
@@ -658,7 +744,7 @@ function sendCombo(codes) {
 
 function vidRect() {
   const v = $('screen'), r = v.getBoundingClientRect();
-  const vw = v.videoWidth || 16, vh = v.videoHeight || 9;
+  const vw = v.width || 16, vh = v.height || 9;
   const s = Math.min(r.width / vw, r.height / vh), w = vw * s, h = vh * s;
   return { x: r.left + (r.width - w) / 2, y: r.top + (r.height - h) / 2, w, h };
 }
@@ -681,17 +767,12 @@ function queueFlush() {
 function flushMoveNow() { if (pendMove) { vSend({ t: 'm', x: pendMove.x, y: pendMove.y }); pendMove = null; } }
 
 /* ---------- sending things to the PC: clipboard contents and files ---------- */
-// Everything goes over the same encrypted channel as the mouse and keyboard, cut into small pieces.
+// Everything goes over the same encrypted connection as the mouse and keyboard, cut into pieces.
 const X = { waiting: {}, queue: Promise.resolve() };
 const P = { open: false, local: null, timer: 0, eat: '' };   // the "paste from where?" chooser
 const MAX_FILE = 2147483648;
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || '');
 
-function b64bytes(u8) {
-  let bin = '';
-  for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
-  return btoa(bin);
-}
 const niceSize = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
 
 // Typed text goes as key presses; long text is split so no single message gets too big.
@@ -708,38 +789,37 @@ function vTypeText(text) {
 
 // kind: 'file' (lands on the PC's desktop), 'clip-text' or 'clip-image' (lands on the PC's clipboard).
 async function vTransfer(kind, blob, name, paste, onProgress, isCancelled) {
-  const conn = V.conn, gen = V.gen, id = randHex(12);
-  if (!V.authed || !conn || !conn.open) throw new Error('Not connected.');
+  const L = V.link, id = randHex(8), idBytes = unhex(id);
+  if (!L || !L.authed) throw new Error('Not connected.');
+  const alive = () => L === V.link && L.ws.readyState === 1;
   const w = X.waiting[id] = { early: false, res: null, rej: null };
   const result = new Promise((res, rej) => { w.res = res; w.rej = rej; });
   result.catch(() => {});
   try {
-    conn.send({ t: 'xs', id, kind, name: name || '', size: blob.size, paste: paste ? 1 : 0 });
-    const PIECE = 11000, READ = PIECE * 64;
+    vSend({ t: 'xs', id, kind, name: name || '', size: blob.size, paste: paste ? 1 : 0 });
+    const PIECE = 120000;
     let off = 0;
     while (off < blob.size && !w.early) {
-      let big;
-      try { big = new Uint8Array(await blob.slice(off, off + READ).arrayBuffer()); }
+      if (!alive()) throw new Error('Disconnected.');
+      if (isCancelled && isCancelled()) throw new Error('Cancelled.');
+      let piece;
+      try { piece = new Uint8Array(await blob.slice(off, off + PIECE).arrayBuffer()); }
       catch (e) { throw new Error('This device could not read it. (A folder has to be zipped first.)'); }
-      if (!big.length) throw new Error('This device could not read it.');
-      for (let p = 0; p < big.length && !w.early; p += PIECE) {
-        if (gen !== V.gen) throw new Error('Disconnected.');
-        if (isCancelled && isCancelled()) throw new Error('Cancelled.');
-        const piece = big.subarray(p, p + PIECE);
-        conn.send({ t: 'xd', id, d: b64bytes(piece) });
-        if (onProgress) onProgress(Math.min(1, (off + p + piece.length) / blob.size));
-        // Don't flood the connection: the mouse and keyboard share it.
-        const dc = conn.dataChannel;
-        while (gen === V.gen && ((dc && dc.bufferedAmount > 98304) || (conn.bufferSize || 0) > 8)) await sleep(10);
-      }
-      off += big.length;
+      if (!piece.length) throw new Error('This device could not read it.');
+      const body = new Uint8Array(8 + piece.length);
+      body.set(idBytes, 0); body.set(piece, 8);
+      linkSend(L, 3, body);
+      off += piece.length;
+      if (onProgress) onProgress(Math.min(1, off / blob.size));
+      // Don't flood the connection: the mouse, the keyboard and the picture share it.
+      while (alive() && (L.txPending > 3 || L.ws.bufferedAmount > 400000)) await sleep(8);
     }
-    if (gen !== V.gen) throw new Error('Disconnected.');
-    if (!w.early) conn.send({ t: 'xe', id });
+    if (!alive()) throw new Error('Disconnected.');
+    if (!w.early) vSend({ t: 'xe', id });
     return await Promise.race([result, sleep(180000).then(() => { throw new Error('The PC did not answer.'); })]);
   } catch (e) {
     // Tell the PC to throw away whatever part of it already arrived.
-    if (!w.early && gen === V.gen) { try { conn.send({ t: 'xc', id }); } catch (e2) { /* connection has gone */ } }
+    if (!w.early && alive()) vSend({ t: 'xc', id });
     throw e;
   } finally { delete X.waiting[id]; }
 }
@@ -906,6 +986,7 @@ function vInitInput() {
   // ---- mouse / pen ----
   stage.addEventListener('pointermove', e => {
     if (e.pointerType === 'touch' || !sessionOn()) return;
+    if (V.touch) { V.touch = false; vRenderCursor(); }
     pendMove = normPos(e.clientX, e.clientY); queueFlush();
   });
   stage.addEventListener('pointerdown', e => {
@@ -938,6 +1019,7 @@ function vInitInput() {
   stage.addEventListener('touchstart', e => {
     if (!sessionOn()) return;
     e.preventDefault(); vClosePops();
+    if (!V.touch) { V.touch = true; vRenderCursor(); }
     clearTimeout(T.long);
     if (e.touches.length === 1) {
       const t = e.touches[0];
@@ -1094,9 +1176,7 @@ function vInitInput() {
     stage.focus();
   });
   $('s-quality').addEventListener('change', e => { vSend({ t: 'q', q: e.target.value }); stage.focus(); });
-  $('s-screen').addEventListener('change', e => { const k = Number(e.target.value); e.target.blur(); stage.focus(); vSwitch(k); });
-  $('s-mon').addEventListener('change', e => { vSend({ t: 'mon', i: Number(e.target.value) }); e.target.blur(); });
-  $('b-sound').addEventListener('click', () => { const v = $('screen'); v.muted = !v.muted; if (!v.muted) v.play().catch(() => {}); vRenderSound(); stage.focus(); });
+  $('s-screen').addEventListener('change', e => { vSend({ t: 'scr', i: Number(e.target.value) }); e.target.blur(); stage.focus(); });
   $('b-full').addEventListener('click', async () => {
     vClosePops();
     try {
@@ -1109,7 +1189,6 @@ function vInitInput() {
     stage.focus();
   });
   $('b-quit').addEventListener('click', () => { vSend({ t: 'r' }); V.keyHex = ''; vCancel(); });
-  $('screen').addEventListener('resize', () => vRenderInfo());
 }
 function vClosePops() {
   ['pop-keys', 'pop-more'].forEach(id => show($(id), false));
@@ -1125,42 +1204,30 @@ function viewerInit() {
     if (V.busy) return vCancel();
     const id = cleanId($('c-id').value);
     const pw = $('c-pw').value;
+    const addr = cleanAddr($('c-addr').value);
     if (!validId(id)) return vSetStatus('Type the Host ID you chose on your PC (letters and numbers, like JasensPC).', 'err');
     if (!pw) return vSetStatus('Type the password you set on your PC.', 'err');
-    V.retryLeft = 0; V.screen = 1; V.switching = false;
+    if (addr === null) return vSetStatus('That address doesn\'t look right. It should look like https://some-words.trycloudflare.com', 'err');
+    V.manual = addr; V.retryLeft = 1;
     vStart(id, pw, null);
   });
+  window.addEventListener('resize', vRenderCursor);
   vInitInput();
   ($('c-id').value ? $('c-pw') : $('c-id')).focus();
 }
 
 /* =====================================================================================================
-   HOST (only when this page is served by the helper on the PC)
+   HOST PAGE (only when this page is served by the host on the PC itself): settings and status.
+   The host program does the real work; this page can be closed.
    ===================================================================================================== */
-const SCREEN = HOST ? Math.min(16, Math.max(1, Number(HOST.screen) || 1)) : 1;   // which monitor's window this is
-const MAIN = SCREEN === 1;
-const H = { cfg: null, peer: null, cert: null, peerState: 'starting', backoff: 2000, restartTimer: 0, started: false,
-  ws: null, wsOk: false, wsFails: 0, dead: false, monitors: [], calWait: null, live: [],
-  cap: null, audio: null, monByLabel: {}, capLogged: false, autoFailed: false, idleSince: Date.now(),
-  viewer: null, fails: 0, lockUntil: 0, quality: 'high', sharing: false, xfers: {} };
-const MARKERS = [[255, 0, 255], [0, 255, 255], [255, 255, 0], [255, 128, 0], [0, 128, 255], [128, 255, 0]];
-const autoMode = () => !!HOST.auto && !H.autoFailed;
+const H = { cfg: null, st: null, fails: 0, logKey: '' };
 
 function hPost(path, body) {
   return fetch(location.origin + path, { method: 'POST', headers: { 'X-RD-Token': HOST.token, 'Content-Type': 'text/plain' }, body });
 }
-function hLog(text, quiet) {
-  const box = $('h-log'), line = document.createElement('div');
-  line.textContent = new Date().toLocaleTimeString() + '  ' + text;
-  box.appendChild(line);
-  while (box.childNodes.length > 80) box.removeChild(box.firstChild);
-  box.scrollTop = box.scrollHeight;
-  if (!quiet) hPost('/api/log', ((MAIN ? '' : 'Screen ' + SCREEN + ': ') + text).slice(0, 300)).catch(() => {});
-}
 const hSaveCfg = () => hPost('/api/config', JSON.stringify(H.cfg));
 const validCfg = c => !!c && typeof c.hostId === 'string' && validId(c.hostId) && typeof c.key === 'string' && /^[0-9a-f]{64}$/.test(c.key);
 
-/* ---------- setup (main window only) ---------- */
 function hShowSetup(changing) {
   show($('h-setup'), true); show($('h-dash'), false);
   $('h-id').value = changing ? (H.cfg.name || H.cfg.hostId) : '';
@@ -1184,570 +1251,92 @@ function hInitSetup() {
     st.className = 'status'; st.textContent = 'Saving…';
     try {
       const key = await deriveKey(id, pw);
-      const idChanged = !H.cfg || H.cfg.hostId !== id;
       H.cfg = { v: 1, hostId: id, name, key, viewOnly: !!(H.cfg && H.cfg.viewOnly) };
       const r = await hSaveCfg();
       if (!r.ok) throw new Error('save failed');
       $('h-pw').value = '';
-      const first = !H.started;
-      hShowDash();
-      if (first) hGo();
-      else {
-        hDropViewer('Settings changed.');
-        hLog('Host ID or password changed.');
-        if (idChanged) hPeerRestart(true);
-      }
-    } catch (e) { st.className = 'status err'; st.textContent = 'Couldn\'t save the settings. Is the host helper still running?'; }
+      hShowDash(); hPoll();
+    } catch (e) { st.className = 'status err'; st.textContent = 'Couldn\'t save the settings. Is the host still running?'; }
   });
 }
 
-/* ---------- dashboard ---------- */
 function hShowDash() {
   show($('h-setup'), false); show($('h-dash'), true);
   $('h-id-show').textContent = H.cfg.name || H.cfg.hostId;
-  $('h-viewonly').checked = !!H.cfg.viewOnly;
   hRender();
 }
 function setChip(id, state, text) { $(id).className = 'dot ' + state; $(id + '-t').textContent = text; }
 function hRender() {
-  if (!H.cfg) return;
-  const net = { online: ['ok', 'Online — ready for a connection'], starting: ['', 'Connecting…'], reconnecting: ['', 'Reconnecting…'], taken: ['bad', 'Host ID already in use'], offline: ['bad', 'Offline — retrying'] }[H.peerState] || ['', H.peerState];
-  setChip('hc-net', net[0], net[1]);
-  const cap = H.cap, standby = !cap && autoMode();
-  let scrState = cap || standby ? 'ok' : 'bad';
-  let scrText = cap ? 'Sharing now' + (H.audio ? ', with sound' : '') : standby ? 'Ready — starts when someone connects' : 'Not shared yet';
-  if (MAIN && HOST.instances > 1) {
-    const n = H.live.length;
-    scrText = n + ' of ' + HOST.instances + ' monitors ready';
-    if (!cap && !standby) { scrState = 'bad'; scrText = 'Monitor 1 is not shared yet'; }
-    else if (n < HOST.instances) scrState = '';
+  const st = H.st;
+  if (!st) return;
+  const t = st.tunnel || {};
+  if (t.state === 'online') setChip('hc-net', 'ok', 'Ready');
+  else if (t.state === 'missing') setChip('hc-net', 'bad', 'Tunnel program missing');
+  else if (t.state === 'error') setChip('hc-net', 'bad', 'Tunnel stopped — retrying');
+  else setChip('hc-net', '', 'Starting…');
+  show($('h-notunnel'), t.state === 'missing');
+  show($('h-addr-wrap'), !!t.url);
+  $('h-addr').textContent = t.url || '';
+  if (st.lookup === 'online') setChip('hc-look', 'ok', 'Yes');
+  else if (st.lookup === 'taken') setChip('hc-look', 'bad', 'That Host ID is taken — choose another');
+  else if (st.lookup === 'off') setChip('hc-look', 'idle', 'Not set up yet');
+  else setChip('hc-look', '', 'Connecting…');
+  setChip('hc-in', st.viewOnly ? '' : 'ok', st.viewOnly ? 'Off (view only)' : 'Ready');
+  const v = st.viewer;
+  if (v) setChip('hc-view', 'ok', 'Connected · screen ' + v.screen + ' · ' + v.fps + ' fps');
+  else if (st.locked > 0) setChip('hc-view', 'bad', 'Sign-in locked for ' + st.locked + ' s');
+  else setChip('hc-view', 'idle', 'Nobody connected');
+  show($('h-kick'), !!v);
+  if (document.activeElement !== $('h-viewonly')) $('h-viewonly').checked = !!st.viewOnly;
+  const lines = Array.isArray(st.log) ? st.log : [], key = lines.join('\n');
+  if (key !== H.logKey) {
+    H.logKey = key;
+    const box = $('h-log');
+    box.textContent = '';
+    lines.forEach(s => { const d = document.createElement('div'); d.textContent = s; box.appendChild(d); });
+    box.scrollTop = box.scrollHeight;
   }
-  setChip('hc-scr', scrState, scrText);
-  setChip('hc-in', H.wsOk ? (H.cfg.viewOnly ? '' : 'ok') : 'bad', H.wsOk ? (H.cfg.viewOnly ? 'Off (view only)' : 'Ready') : 'Helper not connected');
-  setChip('hc-view', H.viewer ? 'ok' : 'idle', H.viewer ? 'Someone is connected' : 'Nobody connected');
-  show($('h-kick'), !!H.viewer);
-  const needClick = !cap && !standby;
-  show($('h-share'), needClick); show($('h-share-note'), needClick);
-  show($('h-dead'), H.dead);
-  // preview
-  const box = $('h-screens');
-  Array.from(box.children).forEach(el => { if (!cap || cap.el !== el) el.remove(); });
-  if (cap) {
-    if (!cap.el) {
-      const el = cap.el = document.createElement('div'); el.className = 'scr';
-      const v = document.createElement('video'); v.muted = true; v.autoplay = true; v.playsInline = true; v.srcObject = new MediaStream([cap.track]);
-      const meta = document.createElement('div'); meta.className = 'meta';
-      const title = document.createElement('div'); title.className = 't';
-      const sel = document.createElement('select'); sel.title = 'Which monitor this picture is — clicks from the viewer go there';
-      sel.addEventListener('change', () => { cap.mon = Number(sel.value); cap.fixed = true; H.monByLabel[cap.label] = cap.mon; hPushInfo(); });
-      meta.append(title, sel);
-      if (!HOST.auto) {
-        const stop = document.createElement('button'); stop.className = 'btn small danger'; stop.textContent = 'Stop sharing';
-        stop.addEventListener('click', () => hStopCapture('You stopped sharing the screen.'));
-        meta.append(stop);
-      }
-      el.append(v, meta); box.appendChild(el);
-    }
-    cap.el.querySelector('.t').textContent = cap.w + '×' + cap.h + (H.viewer ? ' · being viewed' : '');
-    const sel = cap.el.querySelector('select');
-    if (document.activeElement !== sel) {
-      sel.textContent = '';
-      H.monitors.forEach((m, k) => { const o = document.createElement('option'); o.value = String(k); o.textContent = 'Monitor ' + (k + 1) + (m.primary ? ' (main)' : ''); sel.appendChild(o); });
-      if (cap.mon >= 0) sel.value = String(cap.mon);
-    }
-    show(sel, H.monitors.length > 1);
-  }
-  show($('h-standby'), standby);
 }
-
-/* ---------- helper (local WebSocket): real mouse / keyboard input ---------- */
-function hWs() {
-  if (H.dead) return;
-  let ws;
-  try { ws = new WebSocket('ws://' + location.host + '/ws?token=' + HOST.token); } catch (e) { return hWsRetry(); }
-  H.ws = ws;
-  ws.onopen = () => {
-    H.wsOk = true; H.wsFails = 0;
-    if (H.cfg) { try { ws.send('hello ' + SCREEN); } catch (e) { /* ignore */ } }
-    hRender(); hPushInfo();
-  };
-  ws.onmessage = e => {
-    const s = String(e.data);
-    if (s.startsWith('mon ') || s.startsWith('cal ')) {
-      try { H.monitors = JSON.parse(s.slice(4)); } catch (err) { /* keep the old list */ }
-      if (s.startsWith('cal ') && H.calWait) { H.calWait(); H.calWait = null; }
-      const cap = H.cap;
-      if (cap && !cap.fixed && !cap.calibrated) cap.mon = hGuessMon(cap);
-      hRender(); hPushInfo();
-    } else if (s.startsWith('live ')) {
-      H.live = s.slice(5).split(',').map(Number).filter(k => k >= 1 && k <= 16);
-      hRender(); hPushInfo();
-    } else if (s === 'reload' && !MAIN) {
-      location.reload();   // the main window changed the Host ID, password or view-only setting
-    }
-  };
-  ws.onclose = () => { if (ws !== H.ws) return; H.wsOk = false; hRender(); hPushInfo(); hWsRetry(); };
-}
-function hWsRetry() {
-  H.wsFails++;
-  if (H.wsFails >= 5) return hHelperGone();
-  setTimeout(hWs, 1500);
-}
-function hHelperGone() {
-  // The helper window was closed. Free the Host ID, stop capturing and close, so a fresh start can take over.
-  H.dead = true;
-  hLog('The host helper stopped.', true);
-  hDropViewer();
-  hStopCapture();
-  const p = H.peer; H.peer = null; H.peerState = 'offline';
-  try { if (p) p.destroy(); } catch (e) { /* ignore */ }
-  if (H.cfg) hRender();
-  setTimeout(() => { try { window.close(); } catch (e) { /* stays open with the message */ } }, MAIN ? 4000 : 300);
-}
-const hWsSend = text => { if (H.wsOk && H.ws && H.ws.readyState === 1) { try { H.ws.send(text); } catch (e) { /* ignore */ } } };
-
-/* ---------- signalling ---------- */
-async function hPeer() {
-  if (H.dead) return;
-  await loadPeerJs();
-  if (!H.cert) H.cert = await newCert(365);
-  const peer = H.peer = new window.Peer(peerIdOf(H.cfg.hostId, SCREEN), { config: rtcConfig(H.cert) });
-  peer.on('open', () => { if (peer !== H.peer) return; const was = H.peerState; H.peerState = 'online'; H.backoff = 2000; if (was !== 'online') hLog('Online. Waiting for a connection.'); hRender(); });
-  peer.on('connection', conn => { if (peer === H.peer) hOnConn(conn); else { try { conn.close(); } catch (e) { /* ignore */ } } });
-  peer.on('disconnected', () => { if (peer === H.peer) { H.peerState = 'reconnecting'; hRender(); } });
-  peer.on('error', err => {
-    if (peer !== H.peer) return;
-    const t = err && err.type;
-    if (t === 'peer-unavailable') return;
-    if (t === 'unavailable-id') {
-      const again = H.peerState === 'taken'; H.peerState = 'taken';
-      if (!again) hLog('That Host ID is in use. If no other host window is open, someone else has the same name: press "Change Host ID or password" and pick a different name.');
-    }
+async function hPoll() {
+  try {
+    const r = await fetch(location.origin + '/api/status', { headers: { 'X-RD-Token': HOST.token }, cache: 'no-store' });
+    if (!r.ok) throw new Error('status');
+    H.st = await r.json(); H.fails = 0;
+    show($('h-dead'), false);
     hRender();
-  });
-}
-function hPeerRestart(now) {
-  if (H.dead || H.restartTimer) return;
-  const old = H.peer; H.peer = null;
-  if (now || H.peerState !== 'taken') H.peerState = now ? 'starting' : 'offline';
-  hDropViewer();
-  try { if (old) old.destroy(); } catch (e) { /* ignore */ }
-  hRender();
-  H.restartTimer = setTimeout(() => {
-    H.restartTimer = 0;
-    hPeer().catch(() => hPeerRestart());
-  }, now ? 300 : H.backoff);
-  if (!now) H.backoff = Math.min(Math.round(H.backoff * 1.6), 30000);
-}
-function hWatchdog() {
-  if (H.dead || !H.started) return;
-  const p = H.peer;
-  if (!p) { if (!H.restartTimer) hPeerRestart(); }
-  else if (p.destroyed) hPeerRestart();
-  else if (p.disconnected) { try { p.reconnect(); } catch (e) { /* next tick */ } }
-  const v = H.viewer;
-  if (v && Date.now() - v.lastSeen > 15000) hDropViewer('Viewer stopped responding.');
-  // Nobody watching: stop capturing so the PC isn't doing work for nothing. It restarts the moment someone connects.
-  if (HOST.auto && H.cap && !H.viewer && !H.sharing && Date.now() - H.idleSince > 20000) hStopCapture();
-}
-
-/* ---------- sign-in ---------- */
-function hOnConn(conn) {
-  const s = { conn, authed: false, tried: false, nonce: randHex(16), clientFp: '', call: null, lastSeen: Date.now() };
-  const close = () => { try { conn.close(); } catch (e) { /* ignore */ } };
-  const timer = setTimeout(() => { if (!s.authed) close(); }, 20000);
-  conn.on('open', () => {
-    if (Date.now() < H.lockUntil) {
-      try { conn.send({ t: 'no', reason: 'locked', wait: Math.ceil((H.lockUntil - Date.now()) / 1000) }); } catch (e) { /* ignore */ }
-      return void setTimeout(close, 600);
-    }
-    try { conn.send({ t: 'hello', v: 1, nonce: s.nonce }); } catch (e) { close(); }
-  });
-  conn.on('data', d => { hOnData(s, d).catch(close); });
-  conn.on('close', () => { clearTimeout(timer); if (H.viewer === s) hDropViewer('Viewer disconnected.'); });
-  conn.on('error', () => { /* 'close' follows */ });
-}
-
-async function hOnData(s, d) {
-  if (!d || typeof d !== 'object') return;
-  const conn = s.conn;
-  if (!s.authed) {
-    if (s.tried || d.t !== 'auth' || typeof d.cnonce !== 'string' || d.cnonce.length > 64 || typeof d.mac !== 'string') return;
-    s.tried = true;
-    if (Date.now() < H.lockUntil) return;
-    const pc = conn.peerConnection, who = H.cfg.hostId + '#' + SCREEN;
-    const hfp = fpOf(pc.localDescription), cfp = fpOf(pc.remoteDescription);
-    const ok = !!hfp && !!cfp && await macOk(H.cfg.key, transcript('c', who, s.nonce, d.cnonce, hfp, cfp), d.mac);
-    if (!ok) {
-      H.fails++;
-      if (H.fails >= 5) {
-        const secs = Math.min(60 * Math.pow(2, H.fails - 5), 900);
-        H.lockUntil = Date.now() + secs * 1000;
-        hLog('Too many wrong passwords. Refusing sign-ins for ' + Math.round(secs / 60) + ' min.');
-      } else hLog('Refused a sign-in: wrong password.');
-      try { conn.send({ t: 'no', reason: 'bad' }); } catch (e) { /* ignore */ }
-      return void setTimeout(() => { try { conn.close(); } catch (e) { /* ignore */ } }, 600);
-    }
-    H.fails = 0; s.authed = true; s.clientFp = cfp; s.lastSeen = Date.now();
-    const proof = await mac(H.cfg.key, transcript('h', who, s.nonce, d.cnonce, hfp, cfp));
-    if (H.viewer && H.viewer !== s) {
-      try { H.viewer.conn.send({ t: 'bye', reason: 'replaced' }); } catch (e) { /* ignore */ }
-      hDropViewer('Another device connected; the earlier one was disconnected.');
-    }
-    H.viewer = s;
-    conn.send({ t: 'ok', mac: proof, info: hInfo() });
-    hLog('A viewer connected.');
-    if (H.cap) hStartCall(s); else if (autoMode()) hAddScreen(false);
-    hRender();
-    return;
-  }
-  if (H.viewer !== s) return;
-  s.lastSeen = Date.now();
-  const frac = v => (typeof v === 'number' && isFinite(v)) ? Math.min(1, Math.max(0, v)).toFixed(5) : null;
-  const int = (v, lo, hi) => (typeof v === 'number' && isFinite(v)) ? Math.min(hi, Math.max(lo, Math.round(v))) : null;
-  const canInput = !H.cfg.viewOnly;
-  const mon = () => (H.cap && H.cap.mon >= 0 ? H.cap.mon : -1);
-  switch (d.t) {
-    case 'p': if (typeof d.ts === 'number') conn.send({ t: 'pp', ts: d.ts }); break;
-    case 'm': { const x = frac(d.x), y = frac(d.y); if (canInput && x && y) hWsSend('m ' + x + ' ' + y + ' ' + mon()); break; }
-    case 'b': {
-      const b = int(d.b, 0, 4), x = frac(d.x), y = frac(d.y);
-      if (!canInput || b === null) break;
-      hWsSend((x && y ? 'm ' + x + ' ' + y + ' ' + mon() + '\n' : '') + 'b ' + b + ' ' + (d.d ? 1 : 0));
-      break;
-    }
-    case 'w': { const dx = int(d.dx, -2400, 2400), dy = int(d.dy, -2400, 2400); if (canInput && dx !== null && dy !== null) hWsSend('w ' + dx + ' ' + dy); break; }
-    case 'k': { const vk = int(d.vk, 1, 254); if (canInput && vk !== null) hWsSend('k ' + vk + ' ' + (d.d ? 1 : 0) + ' ' + (d.e ? 1 : 0)); break; }
-    case 't': if (canInput && typeof d.s === 'string' && d.s.length && d.s.length <= 5000) hWsSend('t ' + b64utf8(d.s)); break;
-    case 'r': hWsSend('r'); break;
-    case 'q': if (typeof d.q === 'string' && QUALITY[d.q]) { H.quality = d.q; hApplyQuality(); hPushInfo(); } break;
-    case 'mon': { const i = int(d.i, 0, H.monitors.length - 1), cap = H.cap; if (i !== null && cap) { cap.mon = i; cap.fixed = true; H.monByLabel[cap.label] = i; hRender(); hPushInfo(); } break; }
-    case 'xs': hXferStart(s, d); break;
-    case 'xd': hXferData(d); break;
-    case 'xe': hXferEnd(d, false); break;
-    case 'xc': hXferEnd(d, true); break;
-    case 'bye': hDropViewer('Viewer disconnected.'); break;
-  }
-}
-function b64utf8(str) {
-  const bytes = enc.encode(str); let bin = '';
-  for (let i = 0; i < bytes.length; i += 4096) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 4096));
-  return btoa(bin);
-}
-
-/* ---------- things the viewer sends: files for the desktop, text or a picture for the clipboard ---------- */
-const XKINDS = { 'file': 2147483648, 'clip-text': 8000000, 'clip-image': 64000000 };
-function hXferReply(x, ok, msg, name) {
-  if (x.reported) return;
-  x.reported = true;
-  delete H.xfers[x.id];
-  try { x.conn.send({ t: 'xr', id: x.id, ok: !!ok, msg: msg || '', name: name || '' }); } catch (e) { /* viewer has gone */ }
-}
-function hXferStart(s, d) {
-  if (typeof d.id !== 'string' || !/^[0-9a-f]{8,40}$/.test(d.id) || H.xfers[d.id]) return;
-  const x = { id: d.id, conn: s.conn, kind: d.kind, name: typeof d.name === 'string' ? d.name.slice(0, 300) : '', size: d.size, got: 0,
-    paste: !!d.paste, buf: [], started: false, ended: false, done: false, failed: '', pumping: false, reported: false };
-  if (H.cfg.viewOnly) return hXferReply(x, false, 'The PC is set to view only.');
-  if (!H.wsOk) return hXferReply(x, false, 'The helper on the PC is not running.');
-  if (!Object.prototype.hasOwnProperty.call(XKINDS, d.kind)) return hXferReply(x, false, 'The PC does not know what that is.');
-  if (typeof d.size !== 'number' || !isFinite(d.size) || d.size < 0 || d.size > XKINDS[d.kind]) return hXferReply(x, false, 'That is too big.');
-  if (Object.keys(H.xfers).length >= 4) return hXferReply(x, false, 'Too many things are being sent at once.');
-  H.xfers[x.id] = x;
-  hXferPump(x);
-}
-function hXferData(d) {
-  const x = typeof d.id === 'string' ? H.xfers[d.id] : null;
-  if (!x || x.failed || x.ended || typeof d.d !== 'string' || d.d.length > 24000) return;
-  let bytes;
-  try { const bin = atob(d.d); bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); }
-  catch (e) { x.failed = 'The data arrived damaged.'; return hXferPump(x); }
-  x.got += bytes.length;
-  if (x.got > x.size) { x.failed = 'More data arrived than was announced.'; return hXferPump(x); }
-  x.buf.push(bytes);
-  hXferPump(x);
-}
-function hXferEnd(d, cancelled) {
-  const x = typeof d.id === 'string' ? H.xfers[d.id] : null;
-  if (!x) return;
-  if (cancelled) x.failed = 'Cancelled.';
-  else if (x.got !== x.size) x.failed = 'Part of it went missing on the way.';
-  x.ended = true;
-  hXferPump(x);
-}
-// Writes the pieces to the helper one after another, then finishes. Only one of these runs per transfer at a time.
-async function hXferPump(x) {
-  if (x.pumping) return;
-  x.pumping = true;
-  try {
-    if (!x.started && !x.failed) {
-      const r = await hPost('/api/xfer/start?id=' + x.id, '');
-      if (!r.ok) throw new Error('start');
-      x.started = true;
-    }
-    while (x.buf.length && !x.failed) {
-      const take = []; let n = 0;
-      while (x.buf.length && n < 2000000) { const b = x.buf.shift(); take.push(b); n += b.length; }
-      const r = await hPost('/api/xfer/data?id=' + x.id, new Blob(take));
-      if (!r.ok) throw new Error('write');
-    }
-    if (x.ended && !x.failed && !x.done && !x.buf.length) {
-      x.done = true;
-      const r = await hPost('/api/xfer/finish?id=' + x.id + '&kind=' + x.kind + (x.kind === 'file' ? '&name=' + encodeURIComponent(x.name) : ''), '');
-      const text = (await r.text()).slice(0, 200);
-      if (!r.ok) { x.failed = text && text.length < 80 ? text + '.' : 'The PC could not save it.'; }
-      else if (x.kind === 'file') { hLog('Received “' + text + '” and saved it on the desktop.', true); hXferReply(x, true, '', text); }
-      else {
-        // It is on the PC's clipboard now; press Ctrl+V there if that was asked for.
-        if (x.paste && !H.cfg.viewOnly) { await sleep(80); hWsSend('k 162 1 0\nk 86 1 0\nk 86 0 0\nk 162 0 0'); }
-        hXferReply(x, true);
-      }
-    }
-  } catch (e) { x.failed = x.failed || 'The PC could not save it.'; }
-  x.pumping = false;
-  if (x.failed) {
-    x.buf = [];
-    if (x.started && !x.done) hPost('/api/xfer/cancel?id=' + x.id, '').catch(() => {});
-    hXferReply(x, false, x.failed);
-  } else if (!x.reported && (x.buf.length || (x.ended && !x.done))) hXferPump(x);
-}
-function hXferDropAll() {
-  Object.keys(H.xfers).forEach(id => { const x = H.xfers[id]; x.failed = 'Disconnected.'; x.reported = true; delete H.xfers[id]; hPost('/api/xfer/cancel?id=' + id, '').catch(() => {}); });
-}
-
-function hInfo() {
-  const cap = H.cap;
-  return { screen: SCREEN, live: H.live, sharing: !!cap, auto: autoMode(), w: cap ? cap.w : 0, h: cap ? cap.h : 0, mon: cap ? cap.mon : -1,
-    monitors: H.monitors.length, viewOnly: !!H.cfg.viewOnly, input: H.wsOk, audio: !!H.audio, q: H.quality };
-}
-function hPushInfo() {
-  const v = H.viewer;
-  if (v && v.authed && v.conn.open) { try { v.conn.send({ t: 'info', info: hInfo() }); } catch (e) { /* ignore */ } }
-}
-function hDropViewer(why) {
-  const v = H.viewer;
-  if (!v) return;
-  H.viewer = null; H.idleSince = Date.now();
-  hWsSend('r');
-  hXferDropAll();
-  try { if (v.call) v.call.close(); } catch (e) { /* ignore */ }
-  try { v.conn.close(); } catch (e) { /* ignore */ }
-  if (why) hLog(why);
-  hRender();
-}
-
-/* ---------- video ---------- */
-function hStartCall(s) {
-  const cap = H.cap;
-  if (!cap || !H.peer || s.call) return;
-  const tracks = [cap.track];
-  if (H.audio && H.audio.readyState === 'live') tracks.push(H.audio);
-  let call = null;
-  try { call = H.peer.call(s.conn.peer, new MediaStream(tracks)); } catch (e) { call = null; }
-  if (!call) { hLog('Couldn\'t start the video stream; the viewer will retry.'); try { s.conn.send({ t: 'bye' }); } catch (e) { /* ignore */ } return hDropViewer(); }
-  s.call = call;
-  const pc = call.peerConnection;
-  // The video runs on its own connection: make sure it ends at the same device that proved it knows the password.
-  const check = () => {
-    const rd = pc.remoteDescription;
-    if (rd && rd.sdp && fpOf(rd) !== s.clientFp) {
-      hLog('Blocked a video connection that failed the security check.');
-      try { call.close(); } catch (e) { /* ignore */ }
-    }
-  };
-  pc.addEventListener('signalingstatechange', check);
-  pc.addEventListener('connectionstatechange', () => { if (pc.connectionState === 'connected') { check(); hApplyQuality(); } });
-  call.on('close', () => { if (s.call === call) s.call = null; });
-  call.on('error', () => { /* handled by close */ });
-}
-function hVideoSender() {
-  const v = H.viewer, pc = v && v.call && v.call.peerConnection;
-  if (!pc) return null;
-  const tr = pc.getTransceivers().find(t => t.receiver && t.receiver.track && t.receiver.track.kind === 'video');
-  return tr ? tr.sender : null;
-}
-async function hApplyQuality() {
-  const sender = hVideoSender(), q = QUALITY[H.quality] || QUALITY.high;
-  if (!sender) return;
-  try {
-    const p = sender.getParameters();
-    if (!p.encodings || !p.encodings.length) p.encodings = [{}];
-    p.encodings[0].maxBitrate = q.bitrate;
-    p.encodings[0].scaleResolutionDownBy = q.scale;
-    p.encodings[0].maxFramerate = q.fps;
-    await sender.setParameters(p);
-  } catch (e) { /* not fatal: the browser picks its own settings */ }
-}
-
-// Starts capturing this window's screen. In automatic mode the browser was started so that it shares
-// without asking; otherwise (or if that fails) the browser shows its own "choose what to share" box.
-async function hAddScreen(byUser) {
-  if (H.sharing || H.dead || H.cap) return false;
-  H.sharing = true;
-  let stream = null;
-  try {
-    const video = { frameRate: { ideal: 30, max: 60 }, displaySurface: 'monitor' };
-    const extra = { monitorTypeSurfaces: 'include', selfBrowserSurface: 'exclude', surfaceSwitching: 'exclude' };
-    try {
-      stream = await navigator.mediaDevices.getDisplayMedia(Object.assign({ video, audio: MAIN, systemAudio: 'include' }, extra));
-    } catch (e) {
-      if (e && (e.name === 'NotAllowedError' || e.name === 'InvalidStateError' || e.name === 'AbortError')) {
-        if (byUser) hLog('Screen sharing was cancelled.', true); else H.autoFailed = true;
-        return false;
-      }
-      stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
-    }
-    const track = stream.getVideoTracks()[0];
-    const st = track.getSettings();
-    if (st.displaySurface && st.displaySurface !== 'monitor') {
-      stream.getTracks().forEach(t => t.stop());
-      hLog('That was a window or a tab. Please pick a whole screen so the mouse lines up.');
-      return false;
-    }
-    const cap = H.cap = { stream, track, label: track.label, w: st.width || 0, h: st.height || 0, mon: -1, fixed: false, calibrated: false, el: null };
-    if (cap.label in H.monByLabel) { cap.mon = H.monByLabel[cap.label]; cap.calibrated = true; }
-    else cap.mon = hGuessMon(cap);
-    track.addEventListener('ended', () => { if (H.cap === cap) hStopCapture('Screen sharing stopped.'); });
-    const a = stream.getAudioTracks()[0];
-    if (a) { H.audio = a; a.addEventListener('ended', () => { if (H.audio === a) H.audio = null; hRender(); }); }
-    H.autoFailed = false; H.idleSince = Date.now();
-    if (!H.capLogged) hLog('Screen sharing works (' + cap.w + ' x ' + cap.h + (a ? ', with sound).' : ').'));
-    hRender(); hPushInfo();
-    if (H.viewer && !H.viewer.call) hStartCall(H.viewer);
-    if (!cap.calibrated) {
-      await hCalibrate(cap);
-      if (cap.calibrated) H.monByLabel[cap.label] = cap.mon;
-      if (!H.capLogged && H.monitors.length > 1 && cap.mon >= 0) hLog('This is monitor ' + (cap.mon + 1) + (cap.calibrated ? '.' : ' (best guess — change it under the preview if clicks land on the wrong monitor).'));
-      hRender(); hPushInfo();
-    }
-    H.capLogged = true;
-    return true;
   } catch (e) {
-    if (!byUser) H.autoFailed = true;
-    hLog('Couldn\'t share the screen (' + ((e && e.name) || 'error') + ').');
-    return false;
-  } finally { H.sharing = false; if (H.cfg) hRender(); }
-}
-function hStopCapture(why) {
-  const cap = H.cap;
-  if (!cap) return;
-  H.cap = null;
-  try { cap.stream.getTracks().forEach(t => t.stop()); } catch (e) { /* ignore */ }
-  H.audio = null;
-  if (cap.el) cap.el.remove();
-  const v = H.viewer;
-  if (v && v.call) { try { v.call.close(); } catch (e) { /* ignore */ } v.call = null; }
-  if (why) hLog(why);
-  if (H.cfg) { hRender(); hPushInfo(); }
-}
-
-/* ---------- which monitor is this window's screen? ---------- */
-function hGuessMon(cap) {
-  const mons = H.monitors;
-  if (mons.length <= 1) return mons.length ? 0 : -1;
-  const same = mons.filter(m => m.w === cap.w && m.h === cap.h);
-  if (same.length === 1) return same[0].i;
-  const m = /^screen:(\d+):/.exec(cap.label || '');
-  if (m && Number(m[1]) < mons.length) return Number(m[1]);
-  const prim = mons.find(x => x.primary);
-  return prim ? prim.i : 0;
-}
-async function hGrabFrame(cap) {
-  // One frame of the captured picture. Reads straight from the track, so it also works while this window is minimised.
-  const giveUp = ms => sleep(ms).then(() => null);
-  if (window.MediaStreamTrackProcessor) {
-    const clone = cap.track.clone();
-    try {
-      const reader = new MediaStreamTrackProcessor({ track: clone, maxBufferSize: 1 }).readable.getReader();
-      const r = await Promise.race([reader.read(), giveUp(600)]);
-      reader.cancel().catch(() => {});
-      if (r && r.value) return r.value;
-    } catch (e) { /* fall through to the next way */ }
-    finally { try { clone.stop(); } catch (e) { /* ignore */ } }
+    if (++H.fails >= 3) {
+      show($('h-dead'), true);
+      ['hc-net', 'hc-look', 'hc-in', 'hc-view'].forEach(id => setChip(id, 'bad', 'Host stopped'));
+    }
   }
-  if (window.ImageCapture) {
-    try { const bmp = await Promise.race([new ImageCapture(cap.track).grabFrame(), giveUp(600)]); if (bmp) return bmp; } catch (e) { /* fall through */ }
-  }
-  return (cap.el && cap.el.querySelector('video')) || null;
-}
-async function hSample(cap) {
-  // Average colour of a small patch near the top-left corner of the captured picture.
-  let src = null;
-  try {
-    src = await hGrabFrame(cap);
-    if (!src) return null;
-    const c = document.createElement('canvas'); c.width = 4; c.height = 4;
-    const g = c.getContext('2d', { willReadFrequently: true });
-    g.drawImage(src, 10, 10, 12, 12, 0, 0, 4, 4);
-    const px = g.getImageData(0, 0, 4, 4).data;
-    let r = 0, gr = 0, b = 0;
-    for (let i = 0; i < px.length; i += 4) { r += px[i]; gr += px[i + 1]; b += px[i + 2]; }
-    return [Math.round(r / 16), Math.round(gr / 16), Math.round(b / 16)];
-  } catch (e) { return null; }
-  finally { if (src && src.close) { try { src.close(); } catch (e) { /* ignore */ } } }
-}
-async function hCalibrate(cap) {
-  // The helper flashes a different coloured square in the corner of each monitor for a moment;
-  // whichever colour shows up in the captured picture tells us which monitor it is.
-  if (cap.fixed || cap.calibrated) return;
-  if (H.monitors.length <= 1) { cap.mon = 0; cap.calibrated = true; return; }
-  if (!H.wsOk) return;
-  await new Promise(res => { H.calWait = res; hWsSend('cal'); setTimeout(res, 1200); });
-  const t0 = performance.now();
-  while (H.cap === cap && performance.now() - t0 < 1900) {
-    await sleep(90);
-    const c = await hSample(cap);
-    if (!c) continue;
-    const k = MARKERS.findIndex(m => Math.abs(m[0] - c[0]) < 50 && Math.abs(m[1] - c[1]) < 50 && Math.abs(m[2] - c[2]) < 50);
-    if (k >= 0 && k < H.monitors.length) { cap.mon = k; cap.calibrated = true; return; }
-  }
-}
-
-/* ---------- start ---------- */
-function hGo() {
-  H.started = true; H.idleSince = Date.now();
-  if (H.ws && H.wsOk) { try { H.ws.send('hello ' + SCREEN); } catch (e) { /* ignore */ } } else if (!H.ws) hWs();
-  hPeer().catch(() => hPeerRestart());
-  setInterval(hWatchdog, 5000);
-  // Try to start sharing straight away. If the browser wants a click first, the button is there.
-  setTimeout(() => { hAddScreen(false); }, 700);
 }
 function hostInit() {
   show($('view-host'), true);
-  document.title = MAIN ? 'Remote Desktop Host' : 'Remote Desktop Host - screen ' + SCREEN;
-  H.monitors = Array.isArray(HOST.monitors) ? HOST.monitors : [];
-  if (!MAIN) {
-    $('h-tag').textContent = '· screen ' + SCREEN;
-    $('h-sub').textContent = 'This small window shares monitor ' + SCREEN + ' so you can switch to it remotely. Leave it open (minimised is fine). Settings are in the main Remote Desktop Host window.';
-    document.querySelectorAll('.main-only').forEach(el => show(el, false));
-  }
+  document.title = 'Remote Desktop Host';
   hInitSetup();
-  $('h-copy').addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(H.cfg.name || H.cfg.hostId); toast('Host ID copied'); } catch (e) { toast('Select the ID and copy it by hand'); }
-  });
-  $('h-share').addEventListener('click', () => hAddScreen(true));
-  $('h-kick').addEventListener('click', () => { const v = H.viewer; if (v) { try { v.conn.send({ t: 'bye' }); } catch (e) { /* ignore */ } } hDropViewer('You disconnected the viewer.'); });
+  const copy = async (text, what) => { try { await navigator.clipboard.writeText(text); toast(what + ' copied'); } catch (e) { toast('Select it and copy it by hand'); } };
+  $('h-copy').addEventListener('click', () => copy(H.cfg.name || H.cfg.hostId, 'Host ID'));
+  $('h-addr-copy').addEventListener('click', () => copy($('h-addr').textContent, 'Address'));
+  $('h-kick').addEventListener('click', () => { hPost('/api/kick', '').then(hPoll).catch(() => {}); });
   $('h-viewonly').addEventListener('change', e => {
+    if (!H.cfg) return;
     H.cfg.viewOnly = e.target.checked;
-    if (H.cfg.viewOnly) hWsSend('r');
-    hSaveCfg().catch(() => {}); hRender(); hPushInfo();
+    hSaveCfg().then(hPoll).catch(() => {});
   });
   $('h-changepw').addEventListener('click', () => hShowSetup(true));
-  window.addEventListener('beforeunload', () => { hWsSend('r'); });
-  if (!window.crypto || !crypto.subtle || !navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+  if (!window.crypto || !crypto.subtle) {
     show($('h-dash'), true);
-    $('h-dash').textContent = 'This browser can\'t share the screen. Open this page in Chrome or Edge on the PC.';
+    $('h-dash').textContent = 'This browser is too old for the host page. Open it in Chrome or Edge.';
     return;
   }
-  if (validCfg(HOST.config)) { H.cfg = HOST.config; hShowDash(); hGo(); }
-  else if (MAIN) hShowSetup(false);
-  else {
-    // Extra-monitor window opened before the first-time setup was finished: wait for the main window.
-    show($('h-wait'), true);
-    hWs();
-  }
+  if (validCfg(HOST.config)) { H.cfg = HOST.config; hShowDash(); } else hShowSetup(false);
+  setInterval(hPoll, 1500);
+  hPoll();
 }
 
 if (HOST) hostInit(); else viewerInit();
+
 })();
 </script>
 </body>

@@ -5,26 +5,43 @@ This folder goes on the PC you want to control. The "Remote Desktop" game on the
 site is the remote control; this is the part that shows your screen and moves
 your mouse and keyboard.
 
-You need Windows 10 or 11 with Chrome or Edge. Nothing to install.
+You need Windows 10 or 11. No browser has to stay open on the PC.
 
 
 FIRST TIME
 ----------
-1. Double-click Start-Host.bat. A small black window (the helper) opens, plus a
-   "Remote Desktop Host" window. If you have more than one monitor, one extra
-   small window per extra monitor opens minimised - leave those alone.
-2. Type a Host ID - a name for this PC, like JasensPC - and a password, then
-   press "Save and start". Write the password down.
-3. If the window says the Host ID is already in use, someone else picked the
-   same name: press "Change Host ID or password" and choose another.
-4. That's it. Every monitor is shared automatically. Leave the windows open;
-   minimising them is fine.
+1. Double-click Start-Host.bat. A black window opens - that is the host.
+2. It asks to download Cloudflare's tunnel program ("cloudflared", free, no
+   account, about 55 MB, from Cloudflare's own page on GitHub). Type Y and
+   press Enter. This is what lets you reach the PC from other networks. It is
+   only asked once.
+3. A page opens in your browser. Type a Host ID - a name for this PC, like
+   JasensPC - and a password, then press "Save and start". Write the password
+   down. You can close that page afterwards.
+4. Leave the black window open. Minimising it is fine. Closing it stops
+   hosting.
+
+If you used the older version of this host: your Host ID and password are
+kept, you don't have to set them again.
 
 TO CONNECT
 ----------
 Open the Remote Desktop game from anywhere, type the Host ID and password, and
 press Connect. With more than one monitor, a "Screen 1 / Screen 2" box appears
 in the toolbar - pick any monitor there. Nobody has to touch the PC.
+
+IF IT WON'T CONNECT FROM SOME NETWORK
+-------------------------------------
+The connection is ordinary secure web traffic (https), which gets through most
+networks. A network can still block the two services this uses:
+  * "0.peerjs.com" - a public directory the game asks "where is the PC called
+    JasensPC right now?". If that is blocked, the game says so. Open
+    "Connect by address" on the connect screen and type the PC's address. You
+    find the address in the host page on the PC (Open-Host-Page.bat). It
+    changes every time the host starts, so note it down after starting.
+    The game also remembers the last address that worked on each device.
+  * "trycloudflare.com" - where the PC's address lives. If that is blocked,
+    this can't connect from that network.
 
 
 PASTE AND FILES
@@ -44,36 +61,37 @@ PASTE AND FILES
 
 THE FILES
 ---------
-Start-Host.bat             Starts the host. Shares every monitor by itself.
-Start-Host-Manual.bat      Fallback: you pick one screen in the browser's own
-                           "choose what to share" box. Only needed if the
-                           normal start can't share the screen by itself.
+Start-Host.bat             Starts the host.
+Open-Host-Page.bat         Opens the host's page: change the Host ID or
+                           password, tick "View only", see who is connected,
+                           copy the PC's address. The host must be running.
 Add-To-Startup.bat         Makes the host start every time you sign in to
-                           Windows, so it survives a restart.
+                           Windows, so it survives a restart. Run
+                           Start-Host.bat once first.
 Remove-From-Startup.bat    Undoes that.
-RemoteDesktopHost.ps1      The helper itself. The .bat files run it.
-
-To stop hosting, close the "Remote Desktop Host" window (or the black one).
-The other windows close by themselves a few seconds later.
+RemoteDesktopHost.ps1      The host itself. The .bat files run it.
 
 
 GOOD TO KNOW
 ------------
-* The PC must be on, awake, signed in and NOT locked. The helper stops the PC
-  from going to sleep while it runs, but it can't get past the Windows lock
-  screen or a "Do you want to allow this app..." (UAC) prompt, and it can't
-  type into programs that were started as administrator.
+* The PC must be on, awake, signed in and NOT locked. The host stops the PC
+  from going to sleep while it runs, but it can't show or get past the Windows
+  lock screen or a "Do you want to allow this app..." (UAC) prompt, and it
+  can't type into programs that were started as administrator.
 * After a restart Windows waits at the sign-in screen, so the host only comes
-  back once someone signs in (unless Windows is set to sign in automatically).
-* Nothing is captured while nobody is connected. The picture starts when you
-  connect and stops about 20 seconds after you leave.
+  back once someone signs in (unless Windows is set to sign in automatically),
+  and only if you ran Add-To-Startup.bat.
+* Nothing is captured while nobody is connected.
 * Only one device can be connected at a time. A new one replaces the old one.
-* Sound comes with Screen 1 only.
-* When the host starts you may see small coloured squares flash in the corner
-  of each monitor for a second. That is how it works out which monitor is
-  which, so your clicks land on the right one.
-* Each monitor's window uses its own browser profile, kept in
-  %LOCALAPPDATA%\RemoteDesktopHost, separate from your normal browser.
+* Sound is not sent.
+* The picture is sent as small pieces of the screen that changed. It is made
+  for normal desktop use (about 20 pictures a second on a good connection);
+  it is not smooth enough for fast games or video. "Picture" in the toolbar's
+  settings button lets you trade sharpness for speed; "Automatic" adjusts
+  itself.
+* Some full-screen games and protected video show as a black picture.
+* Settings are kept in %LOCALAPPDATA%\RemoteDesktopHost, together with the
+  tunnel program.
 
 
 SAFETY
@@ -82,13 +100,19 @@ SAFETY
   and put files on its desktop.
   A simple Host ID is easy to guess, so the password is what protects you.
   Use a long one ("Suggest" makes a good one) and don't share it.
-* The picture and your key presses go straight between the two browsers,
-  encrypted. Both sides prove they know the password before anything is shown,
-  and five wrong passwords in a row lock sign-in for a while (up to 15 minutes).
+* Both sides prove they know the password before anything is shown, and five
+  wrong passwords in a row lock sign-in for a while (up to 15 minutes).
+* Everything between the game and this PC is encrypted with a key made from
+  your password, on top of https. Cloudflare carries the traffic but cannot
+  read it or change it.
+* The PC's address on its own lets nobody in: the Host ID and password are
+  still needed. The tunnel only reaches the host's sign-in door - not the
+  settings page, and nothing else on the PC or your network.
 * Your password is not stored anywhere. A scrambled version is kept on this PC
   in %LOCALAPPDATA%\RemoteDesktopHost. Delete that folder to reset everything.
-* Tick "View only" in the host window to let someone watch without control.
+* Tick "View only" in the host page to let someone watch without control.
 * Files you send are marked the way downloads are, so Windows still shows
   its usual warning before running a program that arrived this way.
-* The helper only listens on this PC itself (127.0.0.1). It opens no ports to
-  your network or the internet.
+* The host only listens on this PC itself (127.0.0.1) and opens no ports on
+  your router. The tunnel program is only kept if Windows confirms it is
+  signed by Cloudflare.
