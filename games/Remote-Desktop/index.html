@@ -67,6 +67,10 @@
   #bar .tb { border: 0; background: transparent; border-radius: 8px; padding: 7px 9px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
   #bar .tb:hover, #bar .tb.on { background: #243149; }
   #bar .tb svg { width: 17px; height: 17px; flex: none; }
+  #b-sound .cut, #b-sound.muted .wav { display: none; }
+  #b-sound.muted .cut { display: inline; }
+  #b-sound.muted { color: var(--dim); }
+  #s-vol { width: 100%; margin: 4px 0 2px; }
   #bar select { width: auto; padding: 6px 8px; border-radius: 8px; font-size: 13px; }
   #stat { display: inline-flex; align-items: center; gap: 7px; padding: 0 9px 0 7px; font-size: 13px; color: var(--dim); white-space: nowrap; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
@@ -174,6 +178,7 @@
     <button class="tb" id="b-kb" title="Show the on-screen keyboard (phones and tablets)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14M12 4v16M8.5 20h7"/></svg>Type</button>
     <button class="tb" id="b-paste" title="Paste (Ctrl+V): choose what is copied on this device or on the PC"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="5" width="12" height="16" rx="2"/><path d="M9.5 5V3.5h5V5M9.5 11h5M9.5 15h5"/></svg>Paste</button>
     <button class="tb" id="b-file" title="Send files from this device to the PC's desktop (or drag them onto the screen)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15.5V4M7.5 8.5L12 4l4.5 4.5M5 15.5V19a1 1 0 001 1h12a1 1 0 001-1v-3.5"/></svg>Send file</button>
+    <button class="tb hidden" id="b-sound" title="Sound from the PC"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="wav" d="M15.5 9.5a3.5 3.5 0 010 5M18 7a7 7 0 010 10"/><path class="cut" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
     <button class="tb" id="b-more" title="Quality and other settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
     <button class="tb" id="b-full" title="Full screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     <button class="tb" id="b-quit" title="Disconnect" style="color:var(--bad)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -195,6 +200,10 @@
       <option value="low">Low (slow connection)</option>
       <option value="min">Lowest (very slow connection)</option>
     </select>
+    <div id="s-vol-box" class="hidden">
+      <label for="s-vol">Sound volume</label>
+      <input type="range" id="s-vol" min="0" max="100" step="1" value="100">
+    </div>
     <label for="s-text-in">Type text on the PC</label>
     <textarea id="s-text-in" rows="3" placeholder="Paste or write text here, then press Send"></textarea>
     <div class="btnrow"><button class="btn small primary" id="s-text-send">Send text</button></div>
@@ -368,6 +377,7 @@ function vShow(which) {
 function vCleanup() {
   V.gen++;
   vTransferAbortAll();
+  A.asked = false; A.stream = -1;
   clearTimeout(V.connTimer); clearInterval(V.pingTimer); clearTimeout(V.retryTimer);
   const L = V.link, look = V.look;
   V.link = null; V.look = null; V.authed = false; V.info = null; V.hasFrame = false; V.cur = null; V.ping = null;
@@ -502,7 +512,7 @@ function vOpen(addr, gen) {
   catch (e) { return vFail('That address can\'t be opened from this page.', true); }
   ws.binaryType = 'arraybuffer';
   const L = V.link = { ws, opened: false, authed: false, nonce: '', cnonce: '', txEnc: null, txMac: null, rxEnc: null, rxMac: null,
-    txSeq: 0, rxSeq: 0, txChain: Promise.resolve(), rxChain: Promise.resolve(), txPending: 0 };
+    txSeq: 0, rxSeq: 0, txChain: Promise.resolve(), rxChain: Promise.resolve(), drawChain: Promise.resolve(), txPending: 0 };
   V.connTimer = setTimeout(() => { if (gen === V.gen && !L.authed) vFail(L.opened ? 'Your PC didn\'t finish signing in.' : cantReach); }, 20000);
   ws.onopen = () => { L.opened = true; if (L === V.link) vSetStatus('Signing in…', 'busy'); };
   ws.onmessage = e => {
@@ -598,7 +608,12 @@ async function vOnMessage(L, data) {
   if (!L.authed) return;
   const p = await linkOpen(L, data);
   if (L !== V.link || !p.length) return;
-  if (p[0] === 2) return vFrame(L, p);
+  if (p[0] === 2) {
+    // Pictures are decoded on their own queue, in order, so sound never waits behind one.
+    L.drawChain = L.drawChain.then(() => vFrame(L, p)).catch(() => { if (L === V.link) vLost('Lost the connection to the PC.'); });
+    return;
+  }
+  if (p[0] === 4) return vSound(p);
   if (p[0] !== 1) return;
   let d;
   try { d = JSON.parse(dec.decode(p.subarray(1))); } catch (e) { return; }
@@ -613,6 +628,127 @@ async function vOnMessage(L, data) {
   }
 }
 const vWait = s => { s = Math.max(1, Number(s) || 60); return s >= 120 ? Math.round(s / 60) + ' minutes' : s + ' seconds'; };
+
+/* ---------- sound: the PC sends what it is playing in 10 ms pieces (stereo, IMA ADPCM) ----------
+   Each piece says where it belongs in time, so silences keep their length and a late piece can't
+   push everything after it later. A small cushion (under 0.1 s, more on a jumpy connection) covers
+   the uneven arrival: it grows when pieces come a little late and shrinks again when there is slack.
+   A piece that comes far too late (a hiccup on the way) is skipped instead, so one hiccup doesn't
+   leave the sound trailing behind the picture. */
+const A = { on: true, vol: 1, ctx: null, gain: null, made: 0, asked: false, stream: -1, rate: 0, base: 0, endT: 0, cushion: 0.08,
+  minLead: Infinity, winAt: 0, lateAt: 0, got: 0, late: 0, skipped: 0 };
+const AU_STEP = [7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118,
+  130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060,
+  1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484,
+  7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767];
+const AU_IDX = [-1, -1, -1, -1, 2, 4, 6, 8];
+try {
+  A.on = localStorage.getItem('rd.sound') !== '0';
+  const v = Number(localStorage.getItem('rd.vol'));
+  if (localStorage.getItem('rd.vol') !== null && v >= 0 && v <= 1) A.vol = v;
+} catch (e) { /* storage may be blocked */ }
+
+// Browsers only let a page make sound after a click or key press, so this is called from those.
+function auWake() {
+  if (A.ctx && A.ctx.state === 'suspended') { try { A.ctx.resume(); } catch (e) { /* not yet allowed */ } }
+}
+function auContext(rate) {
+  if (A.ctx && A.ctx.sampleRate === rate) return A.ctx;
+  if (A.ctx && A.made === rate) return A.ctx;          // this browser wouldn't take that rate; it converts instead
+  if (A.ctx) { try { A.ctx.close(); } catch (e) { /* already closed */ } A.ctx = null; }
+  const C = window.AudioContext || window.webkitAudioContext;
+  if (!C) return null;
+  try { A.ctx = new C({ sampleRate: rate, latencyHint: 'interactive' }); } catch (e) { A.ctx = new C(); }
+  A.made = rate; A.stream = -1; A.endT = 0;
+  A.gain = A.ctx.createGain(); A.gain.gain.value = A.vol; A.gain.connect(A.ctx.destination);
+  return A.ctx;
+}
+function vSound(p) {
+  if (!A.on || p.length < 21 || p[1] !== 1) return;
+  const dv = new DataView(p.buffer, p.byteOffset, p.byteLength);
+  const sid = p[2], rate = dv.getUint32(4), pos = dv.getUint32(8), n = dv.getUint16(12);
+  if (rate < 8000 || rate > 96000 || n < 1 || p.length < 20 + n) return;
+  let ctx;
+  try { ctx = auContext(rate); } catch (e) { return; }
+  if (!ctx) return;
+  if (ctx.state !== 'running') { auWake(); auRender(); if (ctx.state !== 'running') return; }
+  let pl = dv.getInt16(14), il = Math.min(88, p[16]), pr = dv.getInt16(17), ir = Math.min(88, p[19]);
+  const buf = ctx.createBuffer(2, n, rate), left = buf.getChannelData(0), right = buf.getChannelData(1);
+  for (let i = 0; i < n; i++) {
+    const b = p[20 + i];
+    let c = b & 15, st = AU_STEP[il], d = st >> 3;
+    if (c & 4) d += st; if (c & 2) d += st >> 1; if (c & 1) d += st >> 2;
+    pl += (c & 8) ? -d : d; pl = pl > 32767 ? 32767 : pl < -32768 ? -32768 : pl;
+    il += AU_IDX[c & 7]; il = il < 0 ? 0 : il > 88 ? 88 : il;
+    left[i] = pl / 32768;
+    c = b >> 4; st = AU_STEP[ir]; d = st >> 3;
+    if (c & 4) d += st; if (c & 2) d += st >> 1; if (c & 1) d += st >> 2;
+    pr += (c & 8) ? -d : d; pr = pr > 32767 ? 32767 : pr < -32768 ? -32768 : pr;
+    ir += AU_IDX[c & 7]; ir = ir < 0 ? 0 : ir > 88 ? 88 : ir;
+    right[i] = pr / 32768;
+  }
+  const now = ctx.currentTime, dur = n / rate, fresh = A.stream !== sid || A.rate !== rate;
+  let t = A.base + pos / rate, lead = t - now;
+  const restart = () => {
+    A.stream = sid; A.rate = rate;
+    t = Math.round((now + A.cushion) * rate) / rate;
+    A.base = t - pos / rate; lead = t - now;
+    A.minLead = Infinity; A.winAt = now; A.lateAt = 0;
+  };
+  if (fresh || lead > A.cushion + 0.7) restart();            // a new stream, or the clocks jumped apart
+  else if (lead < 0.004) {
+    A.late++;
+    if (lead > -0.15 && !A.lateAt) {
+      // A little late: play it a touch later, and everything after it too.
+      const shift = Math.ceil((0.03 - lead) * rate) / rate;
+      A.base += shift; t += shift; lead += shift; A.cushion = Math.min(0.6, A.cushion + shift);
+    } else {
+      // Far too late. Skip it and what was stuck behind it - unless it stays this late, which means
+      // the connection itself got slower and the cushion has to grow.
+      const wall = performance.now();
+      if (!A.lateAt) A.lateAt = wall;
+      if (wall - A.lateAt < 1500) { A.skipped++; return; }
+      A.cushion = Math.min(0.6, A.cushion + 0.1); restart();
+    }
+  } else A.lateAt = 0;
+  if (lead < A.minLead) A.minLead = lead;
+  if (now - A.winAt > 6) {
+    // More in hand than the last few seconds ever needed: give the extra delay back (by skipping that much).
+    if (A.minLead > 0.11) {
+      const back = Math.floor((A.minLead - 0.06) / dur) * dur;
+      A.base -= back; t -= back; A.cushion = Math.max(0.06, A.cushion - back);
+    }
+    A.minLead = Infinity; A.winAt = now;
+  }
+  if (t + 0.002 < A.endT) { A.skipped++; return; }           // would play on top of sound already lined up
+  const src = ctx.createBufferSource();
+  src.buffer = buf; src.connect(A.gain); src.start(t);
+  A.endT = t + dur;
+  A.got++;
+}
+// Shows the button the way things are, and tells the PC whether to send sound at all.
+function auRender() {
+  const can = !!(V.info && V.info.snd), b = $('b-sound');
+  show(b, can); show($('s-vol-box'), can);
+  b.classList.toggle('muted', !A.on);
+  b.title = !A.on ? 'Sound from the PC is off. Click to turn it on.'
+    : A.ctx && A.ctx.state !== 'running' ? 'Sound from the PC is on. Click anywhere on the screen to start hearing it.'
+    : 'Sound from the PC is on. Click to turn it off.';
+  $('s-vol').value = String(Math.round(A.vol * 100));
+  const want = can && A.on && V.authed;
+  if (want !== A.asked && V.authed) { A.asked = want; vSend({ t: 'au', on: want ? 1 : 0 }); }
+}
+function auToggle() {
+  A.on = !A.on; A.stream = -1;
+  try { localStorage.setItem('rd.sound', A.on ? '1' : '0'); } catch (e) { /* storage may be blocked */ }
+  if (A.on) auWake();
+  auRender();
+}
+function auVolume(v) {
+  A.vol = Math.max(0, Math.min(1, v));
+  if (A.gain) A.gain.gain.value = A.vol;
+  try { localStorage.setItem('rd.vol', String(A.vol)); } catch (e) { /* storage may be blocked */ }
+}
 
 /* ---------- the picture: the PC sends only the parts of the screen that changed, as small JPEGs ---------- */
 const decodeJpeg = window.createImageBitmap
@@ -688,6 +824,7 @@ function vRenderInfo() {
   }
   show(sel, mons.length > 1);
   if (QUALITIES.includes(info.q) && document.activeElement !== $('s-quality')) $('s-quality').value = info.q;
+  auRender();
   const badge = $('s-badge');
   badge.textContent = info.viewOnly ? 'View only' : ''; show(badge, !!info.viewOnly);
   const msg = $('stage-msg');
@@ -1150,6 +1287,9 @@ function vInitInput() {
   };
   $('b-keys').addEventListener('click', () => togglePop('pop-keys', 'b-keys'));
   $('b-more').addEventListener('click', () => togglePop('pop-more', 'b-more'));
+  $('b-sound').addEventListener('click', () => { auToggle(); stage.focus(); });
+  $('s-vol').addEventListener('input', e => auVolume(Number(e.target.value) / 100));
+  ['pointerdown', 'keydown', 'touchend'].forEach(ev => window.addEventListener(ev, auWake, true));
   $('b-paste').addEventListener('click', () => { if (P.open) pasteClose(); else pasteOpen(null); stage.focus(); });
   $('pp-local').addEventListener('click', pasteLocal);
   $('pp-remote').addEventListener('click', pasteRemote);

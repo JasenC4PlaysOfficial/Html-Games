@@ -83,12 +83,19 @@ GOOD TO KNOW
   and only if you ran Add-To-Startup.bat.
 * Nothing is captured while nobody is connected.
 * Only one device can be connected at a time. A new one replaces the old one.
-* Sound is not sent.
+* Sound: whatever the PC plays is sent too, a fraction of a second behind.
+  The speaker button in the toolbar turns it on and off, and the settings
+  button has a volume slider. Browsers only start sound after a click or a
+  key press on the page, so click the picture once if you hear nothing.
+  The PC keeps playing through its own speakers as well - turn its speakers
+  down if that bothers someone at home. Don't connect from the PC itself
+  with sound on: it would hear its own echo.
 * The picture is sent as small pieces of the screen that changed. It is made
-  for normal desktop use (about 20 pictures a second on a good connection);
-  it is not smooth enough for fast games or video. "Picture" in the toolbar's
-  settings button lets you trade sharpness for speed; "Automatic" adjusts
-  itself.
+  for normal desktop use; fast games and full-screen video will not be as
+  smooth as on the PC itself. "Picture" in the toolbar's settings button
+  lets you trade sharpness for speed. "Automatic" keeps the picture at full
+  size and, when the connection struggles, sends fewer pictures instead of
+  blurry ones. Only "Low" and "Lowest" send a half-size (softer) picture.
 * Some full-screen games and protected video show as a black picture.
 * Settings are kept in %LOCALAPPDATA%\RemoteDesktopHost, together with the
   tunnel program.

@@ -432,6 +432,272 @@ namespace RemoteDesktopHost
         public void Dispose() { Free(); }
     }
 
+    // ---------------------------------------------------------------- sound
+    // Windows can hand a program a copy of whatever an output device is playing ("loopback"). Nothing has to
+    // be installed and nothing changes on the PC: it keeps playing through its own speakers as before.
+    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+    class MMDeviceEnumeratorCom { }
+
+    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMMDeviceEnumerator
+    {
+        [PreserveSig] int EnumAudioEndpoints(int flow, int stateMask, out IntPtr devices);
+        [PreserveSig] int GetDefaultAudioEndpoint(int flow, int role, out IMMDevice device);
+    }
+
+    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMMDevice
+    {
+        [PreserveSig] int Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object obj);
+        [PreserveSig] int OpenPropertyStore(int access, out IntPtr props);
+        [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
+    }
+
+    [ComImport, Guid("1CB9AD4C-DBFA-4C32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioClient
+    {
+        [PreserveSig] int Initialize(int shareMode, int streamFlags, long bufferDuration, long periodicity, IntPtr format, IntPtr sessionGuid);
+        [PreserveSig] int GetBufferSize(out uint frames);
+        [PreserveSig] int GetStreamLatency(out long latency);
+        [PreserveSig] int GetCurrentPadding(out uint padding);
+        [PreserveSig] int IsFormatSupported(int shareMode, IntPtr format, out IntPtr closest);
+        [PreserveSig] int GetMixFormat(out IntPtr format);
+        [PreserveSig] int GetDevicePeriod(out long defaultPeriod, out long minimumPeriod);
+        [PreserveSig] int Start();
+        [PreserveSig] int Stop();
+        [PreserveSig] int Reset();
+        [PreserveSig] int SetEventHandle(IntPtr handle);
+        [PreserveSig] int GetService(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object service);
+    }
+
+    [ComImport, Guid("C8ADBD64-E71E-48A0-A4DE-185C395CD317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioCaptureClient
+    {
+        [PreserveSig] int GetBuffer(out IntPtr data, out uint frames, out uint flags, out long devicePosition, out long qpcPosition);
+        [PreserveSig] int ReleaseBuffer(uint frames);
+        [PreserveSig] int GetNextPacketSize(out uint frames);
+    }
+
+    // Listens to the PC's default output device while a viewer wants sound, and hands the session small pieces
+    // of it: stereo, at most 48000 samples a second, squeezed 4:1 (IMA ADPCM) so it stays light on the connection.
+    class SoundTap
+    {
+        const int ChunkMs = 10;
+        static readonly int[] StepTab = {
+            7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118,
+            130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060,
+            1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484,
+            7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767 };
+        static readonly int[] IdxTab = { -1, -1, -1, -1, 2, 4, 6, 8 };
+        static int streamIds;
+
+        readonly Session owner;
+        volatile bool stop;
+        // the piece being put together
+        short[] chunk; int chunkFrames, chunkCap; long chunkPos;
+        int predL, predR, idxL, idxR, quietFrames;
+        int rate, streamId;
+        // the last packet Windows handed over, in whichever shape the device uses
+        float[] fb = new float[0]; short[] sb = new short[0]; byte[] bb = new byte[0]; int mode;
+
+        public SoundTap(Session owner) { this.owner = owner; }
+
+        public void Start()
+        {
+            Thread t = new Thread(Run);
+            t.IsBackground = true; t.Name = "sound";
+            t.Priority = ThreadPriority.AboveNormal;   // tiny, regular work that must not wait behind the picture
+            t.SetApartmentState(ApartmentState.MTA);
+            t.Start();
+        }
+        public void Stop() { stop = true; }
+
+        void Run()
+        {
+            while (!stop)
+            {
+                try { Listen(); } catch { }
+                // No output device, or it changed (headphones plugged in, another device picked): look again shortly.
+                for (int i = 0; i < 12 && !stop; i++) Thread.Sleep(100);
+            }
+        }
+
+        static void Release(object o) { if (o != null) { try { Marshal.ReleaseComObject(o); } catch { } } }
+
+        static bool SameDefault(IMMDeviceEnumerator en, string id)
+        {
+            IMMDevice d = null;
+            try
+            {
+                string now;
+                return en.GetDefaultAudioEndpoint(0, 0, out d) >= 0 && d != null && d.GetId(out now) >= 0 && now == id;
+            }
+            catch { return false; }
+            finally { Release(d); }
+        }
+
+        void Listen()
+        {
+            IMMDeviceEnumerator en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
+            IMMDevice dev = null; object oClient = null, oCap = null; IntPtr fmt = IntPtr.Zero;
+            IAudioClient ac = null; bool started = false;
+            try
+            {
+                string devId;
+                if (en.GetDefaultAudioEndpoint(0, 0, out dev) < 0 || dev == null || dev.GetId(out devId) < 0) return;
+                Guid iidClient = new Guid("1CB9AD4C-DBFA-4C32-B178-C2F568A703B2");
+                if (dev.Activate(ref iidClient, 23, IntPtr.Zero, out oClient) < 0 || oClient == null) return;
+                ac = (IAudioClient)oClient;
+                if (ac.GetMixFormat(out fmt) < 0 || fmt == IntPtr.Zero) return;
+                int tag = (ushort)Marshal.ReadInt16(fmt, 0), ch = (ushort)Marshal.ReadInt16(fmt, 2), srcRate = Marshal.ReadInt32(fmt, 4);
+                int align = (ushort)Marshal.ReadInt16(fmt, 12), bits = (ushort)Marshal.ReadInt16(fmt, 14);
+                if (tag == 0xFFFE && (ushort)Marshal.ReadInt16(fmt, 16) >= 22) tag = Marshal.ReadInt32(fmt, 24) & 0xFFFF;
+                if (tag == 3 && bits == 32) mode = 0;
+                else if (tag == 1 && bits == 16) mode = 1;
+                else if (tag == 1 && bits == 24) mode = 2;
+                else if (tag == 1 && bits == 32) mode = 3;
+                else return;
+                if (ch < 1 || ch > 16 || align != ch * bits / 8 || srcRate < 8000 || srcRate > 768000) return;
+                int decim = 1;
+                while (srcRate / decim > 48000) decim++;
+                rate = srcRate / decim;
+                // shared mode, loopback, room for 0.4 s
+                if (ac.Initialize(0, 0x00020000, 4000000, 0, fmt, IntPtr.Zero) < 0) return;
+                Guid iidCap = new Guid("C8ADBD64-E71E-48A0-A4DE-185C395CD317");
+                if (ac.GetService(ref iidCap, out oCap) < 0 || oCap == null) return;
+                IAudioCaptureClient cc = (IAudioCaptureClient)oCap;
+                if (ac.Start() < 0) return;
+                started = true;
+
+                streamId = Interlocked.Increment(ref streamIds) & 0xFF;
+                chunkCap = Math.Max(80, rate * ChunkMs / 1000);
+                chunk = new short[chunkCap * 2];
+                chunkFrames = 0; predL = predR = idxL = idxR = quietFrames = 0;
+                Stopwatch sw = Stopwatch.StartNew();
+                long origin = 0, srcPos = 0, lastCheck = 0, lastData = 0;
+                bool first = true;
+                float sumL = 0, sumR = 0; int cnt = 0;
+
+                while (!stop)
+                {
+                    Thread.Sleep(4);
+                    uint next;
+                    if (cc.GetNextPacketSize(out next) < 0) return;
+                    while (next > 0 && !stop)
+                    {
+                        IntPtr data; uint frames, flags; long devPos, qpc;
+                        if (cc.GetBuffer(out data, out frames, out flags, out devPos, out qpc) < 0) return;
+                        if (frames == 0) { cc.ReleaseBuffer(0); break; }
+                        try
+                        {
+                            // Where this packet belongs in time. When nothing plays, Windows sends nothing, so
+                            // the clock - not the count of samples - says how long the silence was.
+                            long at = qpc != 0
+                                ? (long)(qpc * (double)srcRate / 10000000.0)
+                                : (long)(Stopwatch.GetTimestamp() * (double)srcRate / Stopwatch.Frequency) - frames;
+                            if (first || Math.Abs(at - origin - srcPos) > srcRate / 16)
+                            {
+                                Flush();
+                                if (first) { origin = at; first = false; }
+                                srcPos = at - origin; sumL = 0; sumR = 0; cnt = 0;
+                            }
+                            if ((flags & 2) != 0) { Flush(); sumL = 0; sumR = 0; cnt = 0; }   // marked as silence
+                            else
+                            {
+                                int count = (int)frames * ch;
+                                if (mode == 0) { if (fb.Length < count) fb = new float[count]; Marshal.Copy(data, fb, 0, count); }
+                                else if (mode == 1) { if (sb.Length < count) sb = new short[count]; Marshal.Copy(data, sb, 0, count); }
+                                else { int bytes = count * (bits / 8); if (bb.Length < bytes) bb = new byte[bytes]; Marshal.Copy(data, bb, 0, bytes); }
+                                for (int i = 0; i < (int)frames; i++)
+                                {
+                                    int o = i * ch;
+                                    float l = At(o), r = ch > 1 ? At(o + 1) : l;
+                                    // surround: fold the centre and back speakers into left and right
+                                    if (ch >= 6) { float c = At(o + 2) * 0.7f; l += c + At(o + 4) * 0.5f; r += c + At(o + 5) * 0.5f; }
+                                    sumL += l; sumR += r;
+                                    if (++cnt < decim) continue;
+                                    Push(sumL / decim, sumR / decim, (srcPos + i) / decim);
+                                    sumL = 0; sumR = 0; cnt = 0;
+                                }
+                                lastData = sw.ElapsedMilliseconds;
+                            }
+                            srcPos += frames;
+                        }
+                        finally { cc.ReleaseBuffer(frames); }
+                        if (cc.GetNextPacketSize(out next) < 0) return;
+                    }
+                    long now = sw.ElapsedMilliseconds;
+                    if (chunkFrames > 0 && now - lastData > 30) Flush();   // the end of a sound: don't sit on it
+                    if (now - lastCheck > 2000) { lastCheck = now; if (!SameDefault(en, devId)) return; }
+                }
+            }
+            finally
+            {
+                if (started) { try { ac.Stop(); } catch { } }
+                if (fmt != IntPtr.Zero) Marshal.FreeCoTaskMem(fmt);
+                Release(oCap); Release(oClient); Release(dev); Release(en);
+            }
+        }
+
+        float At(int i)
+        {
+            if (mode == 0) return fb[i];
+            if (mode == 1) return sb[i] / 32768f;
+            if (mode == 2) { int o = i * 3; return (bb[o] | (bb[o + 1] << 8) | ((sbyte)bb[o + 2] << 16)) / 8388608f; }
+            return BitConverter.ToInt32(bb, i * 4) / 2147483648f;
+        }
+
+        void Push(float l, float r, long pos)
+        {
+            if (chunkFrames == 0) chunkPos = pos;
+            int a = (int)(l * 32767f), b = (int)(r * 32767f);
+            chunk[chunkFrames * 2] = (short)(a > 32767 ? 32767 : a < -32768 ? -32768 : a);
+            chunk[chunkFrames * 2 + 1] = (short)(b > 32767 ? 32767 : b < -32768 ? -32768 : b);
+            if (++chunkFrames == chunkCap) Flush();
+        }
+
+        static int Code(int sample, ref int pred, ref int idx)
+        {
+            int step = StepTab[idx], diff = sample - pred, code = 0;
+            if (diff < 0) { code = 8; diff = -diff; }
+            int d = step >> 3;
+            if (diff >= step) { code |= 4; diff -= step; d += step; }
+            if (diff >= (step >> 1)) { code |= 2; diff -= step >> 1; d += step >> 1; }
+            if (diff >= (step >> 2)) { code |= 1; d += step >> 2; }
+            pred += (code & 8) != 0 ? -d : d;
+            if (pred > 32767) pred = 32767; else if (pred < -32768) pred = -32768;
+            idx += IdxTab[code & 7];
+            if (idx < 0) idx = 0; else if (idx > 88) idx = 88;
+            return code;
+        }
+
+        // type 4 | codec 1 | stream | 0 | u32 rate | u32 position | u16 frames | i16 u8 (left state) | i16 u8 (right state) | one byte per frame
+        void Flush()
+        {
+            int n = chunkFrames;
+            if (n == 0) return;
+            chunkFrames = 0;
+            byte[] pkt = new byte[20 + n];
+            uint pos = (uint)(chunkPos & 0xFFFFFFFFL);
+            pkt[0] = 4; pkt[1] = 1; pkt[2] = (byte)streamId;
+            pkt[4] = (byte)(rate >> 24); pkt[5] = (byte)(rate >> 16); pkt[6] = (byte)(rate >> 8); pkt[7] = (byte)rate;
+            pkt[8] = (byte)(pos >> 24); pkt[9] = (byte)(pos >> 16); pkt[10] = (byte)(pos >> 8); pkt[11] = (byte)pos;
+            pkt[12] = (byte)(n >> 8); pkt[13] = (byte)n;
+            pkt[14] = (byte)(predL >> 8); pkt[15] = (byte)predL; pkt[16] = (byte)idxL;
+            pkt[17] = (byte)(predR >> 8); pkt[18] = (byte)predR; pkt[19] = (byte)idxR;
+            bool quiet = true;
+            for (int i = 0; i < n; i++)
+            {
+                int l = chunk[i * 2], r = chunk[i * 2 + 1];
+                if (l > 3 || l < -3 || r > 3 || r < -3) quiet = false;
+                pkt[20 + i] = (byte)(Code(l, ref predL, ref idxL) | (Code(r, ref predR, ref idxR) << 4));
+            }
+            // Nothing is playing: send nothing. The position in each piece keeps the viewer's timing right across the gap.
+            if (quiet) { if (quietFrames > rate / 4) return; quietFrames += n; } else quietFrames = 0;
+            if (!stop) owner.SendSound(pkt);
+        }
+    }
+
     // Encrypts and signs every message of a session: AES-256-CBC, then HMAC-SHA256 over a message
     // counter, the IV and the ciphertext. Each direction has its own keys and its own counter.
     class Sealer
@@ -526,10 +792,13 @@ namespace RemoteDesktopHost
         volatile bool closed, forceKey = true, blocked, monDirty;
         volatile int screen = -1;
         volatile string quality = "auto";
-        volatile int autoQ = 65, autoScale = 1, window = 3;
+        volatile int autoQ = 68, autoScale = 1, window = 3;
         long bestRtt = long.MaxValue, bestRttAt;
         int sentFrames, ackedFrames, lastInputTick;
         long statStart, statBytes; int statFrames;
+        readonly Queue<byte[]> soundQ = new Queue<byte[]>();
+        SoundTap sound;
+        Thread soundTx;
         volatile int fps, kbps;
 
         public bool Counted = true;
@@ -644,6 +913,55 @@ namespace RemoteDesktopHost
             wake.Set();
         }
 
+        // ---------------------------------------------------------------- sound (only while the viewer asks for it)
+
+        void SetSound(bool on)
+        {
+            lock (soundQ)
+            {
+                if (on && sound == null && !closed)
+                {
+                    sound = new SoundTap(this);
+                    sound.Start();
+                    if (soundTx == null)
+                    {
+                        soundTx = new Thread(SoundSendLoop);
+                        soundTx.IsBackground = true; soundTx.Name = "sound-send";
+                        soundTx.Priority = ThreadPriority.AboveNormal;
+                        soundTx.Start();
+                    }
+                }
+                else if (!on && sound != null) { sound.Stop(); sound = null; soundQ.Clear(); }
+            }
+        }
+
+        // Called by the listening thread. It must never wait for the network, so pieces queue up here.
+        public void SendSound(byte[] pkt)
+        {
+            lock (soundQ)
+            {
+                if (sound == null) return;
+                // The connection can't keep up: throw away what is waiting rather than play it late.
+                if (soundQ.Count >= 40) soundQ.Clear();
+                soundQ.Enqueue(pkt);
+                Monitor.Pulse(soundQ);
+            }
+        }
+
+        void SoundSendLoop()
+        {
+            while (!closed)
+            {
+                byte[] pkt = null;
+                lock (soundQ)
+                {
+                    if (soundQ.Count == 0) Monitor.Wait(soundQ, 500);
+                    if (soundQ.Count > 0) pkt = soundQ.Dequeue();
+                }
+                if (pkt != null) SendSealed(pkt, pkt.Length);
+            }
+        }
+
         // Tells the viewer why, then hangs up.
         public void Bye(string reason)
         {
@@ -713,6 +1031,7 @@ namespace RemoteDesktopHost
             finally
             {
                 Abort();
+                SetSound(false);
                 ReleaseAll();
                 DropTransfers();
                 host.SessionEnded(this);
@@ -801,25 +1120,26 @@ namespace RemoteDesktopHost
                         long rtt = clock.ElapsedMilliseconds - sendAt[n & 63];
                         // Judge the connection against its own best time, not a fixed number: a far-away viewer has
                         // a long round trip even when nothing is wrong. Slower than usual means pictures are piling
-                        // up, so send fewer and rougher ones; as quick as usual means there is room for more.
+                        // up, so send fewer and slightly rougher ones; as quick as usual means there is room for more.
+                        // Automatic never drops to half resolution: a blurry screen is worse than a few missed pictures.
                         long nowMs = clock.ElapsedMilliseconds;
                         if (rtt < bestRtt || nowMs - bestRttAt > 20000) { bestRtt = rtt; bestRttAt = nowMs; }
                         if (rtt > bestRtt * 2 + 150)
                         {
                             window = Math.Max(2, window * 2 / 3);
-                            autoQ = Math.Max(30, autoQ - 8); if (autoQ <= 34) autoScale = 2;
+                            autoQ = Math.Max(52, autoQ - 4);
                         }
                         else if (rtt < bestRtt * 14 / 10 + 60)
                         {
                             if (window < 10) window++;
-                            if (autoScale == 2 && autoQ >= 50) { autoScale = 1; autoQ = 45; }
-                            else autoQ = Math.Min(78, autoQ + 3);
+                            autoQ = Math.Min(80, autoQ + 3);
                         }
                         Interlocked.Exchange(ref ackedFrames, n);
                         wake.Set();
                     }
                     break;
                 }
+                case "au": SetSound(Num(m, "on") != 0); break;
                 case "xs": TransferStart(m); break;
                 case "xe": TransferEnd(Str(m, "id"), false); break;
                 case "xc": TransferEnd(Str(m, "id"), true); break;
@@ -844,6 +1164,7 @@ namespace RemoteDesktopHost
               .Append(",\"viewOnly\":").Append(cfg.ViewOnly ? "true" : "false")
               .Append(",\"blocked\":").Append(blocked ? "true" : "false")
               .Append(",\"q\":\"").Append(quality).Append("\"")
+              .Append(",\"snd\":true")
               .Append(",\"name\":").Append(HostApp.J(cfg.Name.Length > 0 ? cfg.Name : cfg.HostId))
               .Append("}}");
             SendJson(sb.ToString());
@@ -867,7 +1188,7 @@ namespace RemoteDesktopHost
                     if (sentFrames - ackedFrames >= window) { wake.WaitOne(20); continue; }
                     long now = clock.ElapsedMilliseconds;
                     bool active = now - lastChange < 1500 || unchecked(Environment.TickCount - lastInputTick) < 1500;
-                    long due = lastCap + (active ? 30 : 140);
+                    long due = lastCap + (active ? 16 : 140);
                     if (now < due && !forceKey && !monDirty) { wake.WaitOne((int)Math.Min(due - now, 140)); continue; }
 
                     if (now - lastMonCheck > 2000 || forceKey || monDirty)
@@ -925,7 +1246,7 @@ namespace RemoteDesktopHost
                     if (n == 0)
                     {
                         // Nothing moved for a moment: resend the parts that went out blurry, this time sharp.
-                        if (now - lastChange < 350 || sentFrames != ackedFrames) continue;
+                        if (now - lastChange < 250 || sentFrames != ackedFrames) continue;
                         int target = RefineQuality();
                         int picked = 0;
                         for (int i = 0; i < tileQ.Length && picked < 220; i++) { if (tileQ[i] < target) { dirty[i] = true; picked++; } }
