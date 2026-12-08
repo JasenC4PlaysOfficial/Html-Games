@@ -87,15 +87,31 @@ GOOD TO KNOW
   The speaker button in the toolbar turns it on and off, and the settings
   button has a volume slider. Browsers only start sound after a click or a
   key press on the page, so click the picture once if you hear nothing.
+  When the connection stumbles, the sound pauses for a moment and then
+  catches up; it should never stutter or fall further and further behind.
   The PC keeps playing through its own speakers as well - turn its speakers
   down if that bothers someone at home. Don't connect from the PC itself
   with sound on: it would hear its own echo.
-* The picture is sent as small pieces of the screen that changed. It is made
-  for normal desktop use; fast games and full-screen video will not be as
-  smooth as on the PC itself. "Picture" in the toolbar's settings button
-  lets you trade sharpness for speed. "Automatic" keeps the picture at full
-  size and, when the connection struggles, sends fewer pictures instead of
-  blurry ones. Only "Low" and "Lowest" send a half-size (softer) picture.
+* The picture is sent as smooth video, the same kind streaming sites use,
+  made by the PC's graphics card: roughly 40 to 60 pictures a second,
+  depending on the PC and on what else its graphics card is doing. When
+  nothing moves, the picture sharpens to full detail within a moment.
+  "Smooth video" in the toolbar's settings button has three choices:
+    On             The graphics card makes the video. Easy on the PC.
+    On, quickest   The PC's processor makes it instead. A little quicker
+                   to respond, but it works the processor a lot harder -
+                   not a good idea while a game runs on the PC.
+    Off            Still pictures of the parts of the screen that changed,
+                   as older versions sent. Sharp, but not smooth.
+  Still pictures are also used by themselves when video isn't possible: a
+  browser too old to play it, the Windows lock screen, or a PC without a
+  video encoder. The host window says why when that happens.
+* It is still not the same as sitting at the PC. The video goes through
+  Cloudflare as ordinary web traffic, so a fast game will feel a little
+  behind, more so on a slow or far-away connection.
+* "Picture" in the settings button trades sharpness for speed. "Automatic"
+  uses as much as the connection carries and backs off when it struggles.
+  With video off, only "Low" and "Lowest" send a half-size (softer) picture.
 * Some full-screen games and protected video show as a black picture.
 * Settings are kept in %LOCALAPPDATA%\RemoteDesktopHost, together with the
   tunnel program.

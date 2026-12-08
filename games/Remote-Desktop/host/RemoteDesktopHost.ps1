@@ -2,7 +2,10 @@
   Remote Desktop - host
   ---------------------
   Runs on the PC you want to control. It:
-    * copies the screen itself and sends it, encrypted, to whoever signs in with the Host ID and password
+    * copies the screen itself and sends it, encrypted, to whoever signs in with the Host ID and password:
+      as H.264 video made by the graphics card (or, failing that, the processor), or as still pictures
+      of the parts that changed when video isn't possible
+    * sends the sound the PC is playing along with it
     * turns the viewer's mouse / keyboard messages into real input (SendInput)
     * runs Cloudflare's tunnel program (cloudflared) so the PC can be reached from other networks as
       ordinary https traffic, without opening any port on your router
@@ -432,6 +435,721 @@ namespace RemoteDesktopHost
         public void Dispose() { Free(); }
     }
 
+    // ---------------------------------------------------------------- video: fast screen copy + H.264
+    // Windows' graphics and video parts are reached through each object's method table directly: only a
+    // handful of methods are needed, from interfaces that have dozens.
+    static class Com
+    {
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int D0(IntPtr s);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int D1(IntPtr s, IntPtr a);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int D2(IntPtr s, IntPtr a, IntPtr b);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int D3(IntPtr s, IntPtr a, IntPtr b, IntPtr c);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int D4(IntPtr s, IntPtr a, IntPtr b, IntPtr c, IntPtr d);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int D5(IntPtr s, IntPtr a, IntPtr b, IntPtr c, IntPtr d, IntPtr e);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int DPL(IntPtr s, IntPtr a, long b);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int DL(IntPtr s, long a);
+
+        static IntPtr Fn(IntPtr o, int slot) { return Marshal.ReadIntPtr(Marshal.ReadIntPtr(o), slot * IntPtr.Size); }
+        public static int Call(IntPtr o, int slot) { return ((D0)Marshal.GetDelegateForFunctionPointer(Fn(o, slot), typeof(D0)))(o); }
+        public static int Call(IntPtr o, int slot, IntPtr a) { return ((D1)Marshal.GetDelegateForFunctionPointer(Fn(o, slot), typeof(D1)))(o, a); }
+        public static int Call(IntPtr o, int slot, IntPtr a, IntPtr b) { return ((D2)Marshal.GetDelegateForFunctionPointer(Fn(o, slot), typeof(D2)))(o, a, b); }
+        public static int Call(IntPtr o, int slot, IntPtr a, IntPtr b, IntPtr c) { return ((D3)Marshal.GetDelegateForFunctionPointer(Fn(o, slot), typeof(D3)))(o, a, b, c); }
+        public static int Call(IntPtr o, int slot, IntPtr a, IntPtr b, IntPtr c, IntPtr d) { return ((D4)Marshal.GetDelegateForFunctionPointer(Fn(o, slot), typeof(D4)))(o, a, b, c, d); }
+        public static int Call(IntPtr o, int slot, IntPtr a, IntPtr b, IntPtr c, IntPtr d, IntPtr e) { return ((D5)Marshal.GetDelegateForFunctionPointer(Fn(o, slot), typeof(D5)))(o, a, b, c, d, e); }
+        public static int CallPL(IntPtr o, int slot, IntPtr a, long b) { return ((DPL)Marshal.GetDelegateForFunctionPointer(Fn(o, slot), typeof(DPL)))(o, a, b); }
+        public static int CallL(IntPtr o, int slot, long a) { return ((DL)Marshal.GetDelegateForFunctionPointer(Fn(o, slot), typeof(DL)))(o, a); }
+
+        public static IntPtr Id(string s)
+        {
+            IntPtr p = Marshal.AllocHGlobal(16);
+            Marshal.Copy(new Guid(s).ToByteArray(), 0, p, 16);
+            return p;
+        }
+        public static IntPtr Query(IntPtr o, string iid)
+        {
+            Guid g = new Guid(iid);
+            IntPtr r;
+            return (o != IntPtr.Zero && Marshal.QueryInterface(o, ref g, out r) >= 0) ? r : IntPtr.Zero;
+        }
+        public static void Release(ref IntPtr o)
+        {
+            if (o != IntPtr.Zero) { try { Marshal.Release(o); } catch { } o = IntPtr.Zero; }
+        }
+    }
+
+    static class Mf
+    {
+        [DllImport("mfplat.dll")] public static extern int MFStartup(uint version, uint flags);
+        [DllImport("mfplat.dll")] public static extern int MFCreateMediaType(out IntPtr type);
+        [DllImport("mfplat.dll")] public static extern int MFCreateSample(out IntPtr sample);
+        [DllImport("mfplat.dll")] public static extern int MFCreateMemoryBuffer(uint max, out IntPtr buffer);
+        [DllImport("mfplat.dll")] public static extern int MFTEnumEx(Guid category, uint flags, IntPtr inType, IntPtr outType, out IntPtr activates, out uint count);
+        [DllImport("ole32.dll")] public static extern int CoCreateInstance(ref Guid clsid, IntPtr outer, uint ctx, ref Guid iid, out IntPtr obj);
+        [DllImport("ole32.dll")] public static extern int CoInitializeEx(IntPtr reserved, uint model);
+        [DllImport("ole32.dll")] public static extern void CoTaskMemFree(IntPtr p);
+        [DllImport("kernel32.dll", EntryPoint = "RtlMoveMemory")] public static extern void Copy(IntPtr dst, IntPtr src, UIntPtr n);
+        [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
+        [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+        [DllImport("kernel32.dll")] static extern bool SetProcessInformation(IntPtr process, int cls, uint[] info, uint size);
+
+        // Windows slows down programs whose window is minimised or hidden ("efficiency mode") and stops giving
+        // them precise timers. The host usually sits minimised, and it is doing live video: ask to be left alone.
+        public static void FullSpeed()
+        {
+            try { SetProcessInformation(GetCurrentProcess(), 4, new uint[] { 1, 0x1 | 0x4, 0 }, 12); } catch { }
+            try { timeBeginPeriod(1); } catch { }
+        }
+    }
+
+    // Copies a monitor's picture the way screen recorders do (Desktop Duplication): Windows hands over each
+    // finished picture as it is shown, along with which part changed, instead of the program having to copy
+    // the whole screen and look for differences.
+    unsafe class DxCap : IDisposable
+    {
+        [DllImport("dxgi.dll")] static extern int CreateDXGIFactory1(ref Guid iid, out IntPtr factory);
+        [DllImport("d3d11.dll")] static extern int D3D11CreateDevice(IntPtr adapter, int driverType, IntPtr software, uint flags, IntPtr levels, uint nLevels, uint sdk, out IntPtr device, out int level, out IntPtr context);
+        const int WaitTimeout = unchecked((int)0x887A0027);
+
+        IntPtr device, context, dupl, staging, meta;
+        int metaSize;
+        bool mapped, first = true;
+        public int W, H, Pitch, DirtyTop, DirtyBottom;
+        public IntPtr Data;
+
+        public static DxCap Open(int x, int y, int w, int h)
+        {
+            IntPtr factory;
+            Guid iid = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
+            if (CreateDXGIFactory1(ref iid, out factory) < 0 || factory == IntPtr.Zero) return null;
+            DxCap cap = null;
+            byte* desc = stackalloc byte[128];
+            uint* td = stackalloc uint[11];
+            try
+            {
+                for (int a = 0; a < 8 && cap == null; a++)
+                {
+                    IntPtr adapter = IntPtr.Zero;
+                    if (Com.Call(factory, 12, (IntPtr)a, (IntPtr)(&adapter)) < 0 || adapter == IntPtr.Zero) break;
+                    for (int o = 0; o < 16 && cap == null; o++)
+                    {
+                        IntPtr output = IntPtr.Zero;
+                        if (Com.Call(adapter, 7, (IntPtr)o, (IntPtr)(&output)) < 0 || output == IntPtr.Zero) break;
+                        bool match = false;
+                        if (Com.Call(output, 7, (IntPtr)desc) >= 0)
+                        {
+                            int l = *(int*)(desc + 64), t = *(int*)(desc + 68), r = *(int*)(desc + 72), b = *(int*)(desc + 76);
+                            int attached = *(int*)(desc + 80), rot = *(int*)(desc + 84);
+                            // A screen that is turned on its side arrives unturned, so that one is left to the other method.
+                            match = l == x && t == y && r - l == w && b - t == h && attached != 0 && rot <= 1;
+                        }
+                        if (match)
+                        {
+                            IntPtr dev, ctx; int lvl;
+                            if (D3D11CreateDevice(adapter, 0, IntPtr.Zero, 0, IntPtr.Zero, 0, 7, out dev, out lvl, out ctx) >= 0)
+                            {
+                                IntPtr out1 = Com.Query(output, "00cddea8-939b-4b83-a340-a685226666cc");
+                                IntPtr dup = IntPtr.Zero, tex = IntPtr.Zero;
+                                if (out1 != IntPtr.Zero && Com.Call(out1, 22, dev, (IntPtr)(&dup)) >= 0 && dup != IntPtr.Zero)
+                                {
+                                    // A plain 32-bit picture in ordinary memory that the processor may read.
+                                    td[0] = (uint)w; td[1] = (uint)h; td[2] = 1; td[3] = 1; td[4] = 87; td[5] = 1; td[6] = 0;
+                                    td[7] = 3; td[8] = 0; td[9] = 0x20000; td[10] = 0;
+                                    if (Com.Call(dev, 5, (IntPtr)td, IntPtr.Zero, (IntPtr)(&tex)) >= 0 && tex != IntPtr.Zero)
+                                    {
+                                        cap = new DxCap();
+                                        cap.device = dev; cap.context = ctx; cap.dupl = dup; cap.staging = tex;
+                                        cap.W = w; cap.H = h; cap.DirtyTop = 0; cap.DirtyBottom = h;
+                                    }
+                                }
+                                Com.Release(ref out1);
+                                if (cap == null) { Com.Release(ref dup); Com.Release(ref ctx); Com.Release(ref dev); }
+                            }
+                        }
+                        Com.Release(ref output);
+                    }
+                    Com.Release(ref adapter);
+                }
+            }
+            catch { if (cap != null) { cap.Dispose(); cap = null; } }
+            finally { Com.Release(ref factory); }
+            return cap;
+        }
+
+        void Unmap()
+        {
+            if (mapped) { Com.Call(context, 15, staging, IntPtr.Zero); mapped = false; }
+        }
+
+        // 1 = there is a new picture (Data / Pitch, good until the next call), 0 = nothing new in that time,
+        // -1 = the screen went away (resolution change, lock screen, administrator prompt): open it again.
+        // DirtyTop / DirtyBottom grow to cover every row that changed; the caller resets them once it has used them.
+        public int Acquire(int timeoutMs)
+        {
+            Unmap();
+            byte* info = stackalloc byte[48];
+            byte* map = stackalloc byte[16];
+            IntPtr res = IntPtr.Zero;
+            int hr = Com.Call(dupl, 8, (IntPtr)timeoutMs, (IntPtr)info, (IntPtr)(&res));
+            if (hr == WaitTimeout) return 0;
+            if (hr < 0) return -1;
+            bool got = false;
+            try
+            {
+                // No "shown at" time means only the mouse pointer moved.
+                if (*(long*)info != 0 && res != IntPtr.Zero)
+                {
+                    IntPtr tex = Com.Query(res, "6f15aaf2-d208-4e89-9ab4-489535d34f9c");
+                    if (tex != IntPtr.Zero)
+                    {
+                        Com.Call(context, 47, staging, tex);
+                        Com.Release(ref tex);
+                        got = true;
+                        int top = 0, bottom = H;
+                        int bytes = (int)*(uint*)(info + 40);
+                        if (!first && bytes > 0)
+                        {
+                            if (bytes > metaSize)
+                            {
+                                if (meta != IntPtr.Zero) Marshal.FreeHGlobal(meta);
+                                metaSize = bytes + 1024; meta = Marshal.AllocHGlobal(metaSize);
+                            }
+                            byte* m = (byte*)meta;
+                            uint need = 0;
+                            top = H; bottom = 0;
+                            // Parts that were moved (scrolling, dragging a window)...
+                            if (Com.Call(dupl, 10, (IntPtr)metaSize, meta, (IntPtr)(&need)) >= 0)
+                            {
+                                for (int i = 0; i + 24 <= (int)need; i += 24)
+                                {
+                                    top = Math.Min(top, *(int*)(m + i + 12)); bottom = Math.Max(bottom, *(int*)(m + i + 20));
+                                }
+                            }
+                            else { top = 0; bottom = H; }
+                            need = 0;
+                            // ...and parts that were redrawn.
+                            if (Com.Call(dupl, 9, (IntPtr)metaSize, meta, (IntPtr)(&need)) >= 0)
+                            {
+                                for (int i = 0; i + 16 <= (int)need; i += 16)
+                                {
+                                    top = Math.Min(top, *(int*)(m + i + 4)); bottom = Math.Max(bottom, *(int*)(m + i + 12));
+                                }
+                            }
+                            else { top = 0; bottom = H; }
+                        }
+                        first = false;
+                        DirtyTop = Math.Max(0, Math.Min(DirtyTop, top));
+                        DirtyBottom = Math.Min(H, Math.Max(DirtyBottom, bottom));
+                    }
+                }
+            }
+            finally
+            {
+                Com.Release(ref res);
+                Com.Call(dupl, 14);
+            }
+            if (!got) return 0;
+            if (Com.Call(context, 14, staging, IntPtr.Zero, (IntPtr)1, IntPtr.Zero, (IntPtr)map) < 0) return -1;
+            mapped = true;
+            Data = *(IntPtr*)map;
+            Pitch = *(int*)(map + IntPtr.Size);
+            return 1;
+        }
+
+        public void Dispose()
+        {
+            try { if (context != IntPtr.Zero) Unmap(); } catch { }
+            Com.Release(ref dupl); Com.Release(ref staging); Com.Release(ref context); Com.Release(ref device);
+            if (meta != IntPtr.Zero) { Marshal.FreeHGlobal(meta); meta = IntPtr.Zero; metaSize = 0; }
+        }
+    }
+
+    // Turns the screen's colours (blue, green, red per dot) into the form video encoders take (NV12: brightness
+    // for every dot, colour for every 2x2 block).
+    static unsafe class Nv12
+    {
+        static readonly ParallelOptions Opts = MakeOpts();
+        static ParallelOptions MakeOpts()
+        {
+            ParallelOptions o = new ParallelOptions();
+            o.MaxDegreeOfParallelism = Math.Max(1, Math.Min(4, Environment.ProcessorCount / 2));
+            return o;
+        }
+
+        // Rows y0 (inclusive) to y1 (exclusive). w and h are even.
+        public static void Convert(IntPtr src, int pitch, IntPtr dst, int w, int h, int y0, int y1)
+        {
+            y0 = Math.Max(0, y0 & ~1); y1 = Math.Min(h, (y1 + 1) & ~1);
+            if (y1 <= y0) return;
+            int pairs = (y1 - y0) / 2;
+            const int Chunk = 24;
+            int jobs = (pairs + Chunk - 1) / Chunk;
+            if (jobs <= 1) { Rows(src, pitch, dst, w, h, y0, y1); return; }
+            Parallel.For(0, jobs, Opts, delegate(int j)
+            {
+                int a = y0 + j * Chunk * 2;
+                Rows(src, pitch, dst, w, h, a, Math.Min(y1, a + Chunk * 2));
+            });
+        }
+
+        static void Rows(IntPtr src, int pitch, IntPtr dst, int w, int h, int y0, int y1)
+        {
+            byte* s = (byte*)src; byte* d = (byte*)dst;
+            for (int y = y0; y < y1; y += 2)
+            {
+                byte* p0 = s + (long)y * pitch; byte* p1 = p0 + pitch;
+                byte* a0 = d + (long)y * w; byte* a1 = a0 + w;
+                byte* uv = d + (long)w * h + (long)(y >> 1) * w;
+                for (int x = 0; x < w; x += 2)
+                {
+                    int b0 = p0[0], g0 = p0[1], r0 = p0[2], b1 = p0[4], g1 = p0[5], r1 = p0[6];
+                    int b2 = p1[0], g2 = p1[1], r2 = p1[2], b3 = p1[4], g3 = p1[5], r3 = p1[6];
+                    a0[0] = (byte)(((47 * r0 + 157 * g0 + 16 * b0 + 128) >> 8) + 16);
+                    a0[1] = (byte)(((47 * r1 + 157 * g1 + 16 * b1 + 128) >> 8) + 16);
+                    a1[0] = (byte)(((47 * r2 + 157 * g2 + 16 * b2 + 128) >> 8) + 16);
+                    a1[1] = (byte)(((47 * r3 + 157 * g3 + 16 * b3 + 128) >> 8) + 16);
+                    int r = r0 + r1 + r2 + r3, g = g0 + g1 + g2 + g3, b = b0 + b1 + b2 + b3;
+                    uv[0] = (byte)(((-26 * r - 86 * g + 112 * b + 512) >> 10) + 128);
+                    uv[1] = (byte)(((112 * r - 102 * g - 10 * b + 512) >> 10) + 128);
+                    p0 += 8; p1 += 8; a0 += 2; a1 += 2; uv += 2;
+                }
+            }
+        }
+    }
+
+    // Windows' own H.264 video encoders (Media Foundation): the graphics card's, which costs almost no processor
+    // time, or Windows' software one, which answers sooner but keeps two or three processor cores busy.
+    // Pictures go in with Feed; each encoded picture comes back through OnFrame, in order, on the encoder's thread.
+    unsafe class H264Enc : IDisposable
+    {
+        static readonly IntPtr
+            KMajor = Com.Id("48eba18e-f8c9-4687-bf11-0a74c9f96a8f"), KSub = Com.Id("f7e34c9a-42e8-4714-b74b-cb29d72c35e5"),
+            KBitrate = Com.Id("20332624-fb0d-4d9e-bd0d-cbf6786c102e"), KSize = Com.Id("1652c33d-d6b2-4012-b834-72030849a37d"),
+            KRate = Com.Id("c459a2e8-3d2c-4e44-b132-fee5156c7bb0"), KAspect = Com.Id("c6376a1e-8d0a-4027-be45-6d9a0ad39bb6"),
+            KInterlace = Com.Id("e2724bb8-e676-4806-b4b2-a8d6efb44ccd"), KProfile = Com.Id("ad76a80b-2d5c-4e0b-b375-64e520137036"),
+            KMatrix = Com.Id("3e23d450-2c75-4d25-a00e-b91670d12327"), KRange = Com.Id("c21b8ee5-b956-4071-8daf-325edf5cab11"),
+            KPrimaries = Com.Id("dbfbe4d7-0740-4ee0-8192-850ab0e21935"), KTransfer = Com.Id("5fb0fce9-be5c-4935-a811-ec838f8eed93"),
+            KLowLatency = Com.Id("9c27891a-ed7a-40e1-88e8-b22727a024ee"), KAsync = Com.Id("f81a699a-649a-497d-8c73-29f8fed6ad7a"),
+            KAsyncUnlock = Com.Id("e5666d6b-3422-4eb6-a421-da7db1f8e207"), KName = Com.Id("314ffbae-5b41-4c95-9c19-4e7d586face3"),
+            VVideo = Com.Id("73646976-0000-0010-8000-00AA00389B71"), VH264 = Com.Id("34363248-0000-0010-8000-00AA00389B71"),
+            VNv12 = Com.Id("3231564E-0000-0010-8000-00AA00389B71"),
+            CRateMode = Com.Id("1c0608e9-370c-4710-8a58-cb6181c42423"), CMeanBitrate = Com.Id("f7222374-2144-4815-b550-a37f8e12ee52"),
+            CForceKey = Com.Id("398c1b98-8353-475a-9ef2-8f265d260345"), CGop = Com.Id("95f31b26-95a4-41aa-9303-246a7fc6eef1"),
+            CBFrames = Com.Id("8d390aac-dc5c-4200-b57f-814d04babab2"), CCabac = Com.Id("ee6cad62-d305-4248-a50e-e1b255f7caf8");
+        const int NeedMoreInput = unchecked((int)0xC00D6D72), StreamChange = unchecked((int)0xC00D6D61);
+        static readonly object startLock = new object();
+        static bool started;
+
+        public delegate void FrameHandler(byte[] data, bool key);
+
+        IntPtr mft, codec, gen, queued;
+        int w, h, fps, needInput, outSize, pending;
+        bool provides, dead, stop, queuedKey;
+        double delayMs;
+        Thread worker;
+        readonly object q = new object(), codecLock = new object();
+        readonly Queue<long> fedAt = new Queue<long>();
+        public string Name = "";
+        public bool Hardware;
+        public FrameHandler OnFrame;
+
+        // Pictures given to the encoder that have not come back yet.
+        public int Pending { get { return Volatile.Read(ref pending); } }
+        // How long a picture takes to come back, on average (milliseconds).
+        public double DelayMs { get { lock (q) return delayMs; } }
+        public bool Dead { get { lock (q) return dead; } }
+
+        // Why the last attempt to open an encoder failed (for the log).
+        public static volatile string Why = "";
+        public static H264Enc Open(int w, int h, int fps, int bps, bool hardware)
+        {
+            lock (startLock)
+            {
+                if (!started) { if (Mf.MFStartup(0x00020070, 0) < 0) return null; started = true; }
+            }
+            if (!hardware)
+            {
+                H264Enc e = new H264Enc();
+                e.w = w; e.h = h; e.fps = fps; e.Name = "Windows software encoder";
+                try
+                {
+                    Guid clsid = new Guid("6CA50344-051A-4DED-9779-A43305165E35"), iid = new Guid("bf94c121-5b05-4e6f-8000-ba598961414d");
+                    IntPtr t;
+                    int hr = Mf.CoCreateInstance(ref clsid, IntPtr.Zero, 1, ref iid, out t);
+                    if (hr >= 0 && t != IntPtr.Zero)
+                    {
+                        e.mft = t;
+                        if (e.Setup(bps)) return e;
+                    }
+                    else Why = "Windows' own video encoder could not be started (0x" + hr.ToString("X8") + ")";
+                }
+                catch (Exception ex) { Why = "Windows' own video encoder: " + ex.Message; }
+                e.Dispose();
+                return null;
+            }
+            IntPtr info = Marshal.AllocHGlobal(32), arr = IntPtr.Zero;
+            uint n = 0;
+            H264Enc found = null;
+            try
+            {
+                Mf.Copy(info, VVideo, (UIntPtr)16); Mf.Copy(IntPtr.Add(info, 16), VH264, (UIntPtr)16);
+                // Hardware encoders that produce H.264, best first.
+                if (Mf.MFTEnumEx(new Guid("f79eac7d-e545-4387-bdee-d647d7bde42a"), 0x04 | 0x40, IntPtr.Zero, info, out arr, out n) >= 0 && arr != IntPtr.Zero)
+                {
+                    for (int i = 0; i < (int)n; i++)
+                    {
+                        IntPtr act = Marshal.ReadIntPtr(arr, i * IntPtr.Size);
+                        if (act == IntPtr.Zero) continue;
+                        if (found == null)
+                        {
+                            H264Enc e = new H264Enc();
+                            e.w = w; e.h = h; e.fps = fps; e.Hardware = true; e.Name = "graphics card encoder";
+                            try
+                            {
+                                IntPtr str = IntPtr.Zero; uint len = 0;
+                                if (Com.Call(act, 13, KName, (IntPtr)(&str), (IntPtr)(&len)) >= 0 && str != IntPtr.Zero)
+                                {
+                                    string name = Marshal.PtrToStringUni(str);
+                                    if (!string.IsNullOrEmpty(name)) e.Name = name;
+                                    Mf.CoTaskMemFree(str);
+                                }
+                                Guid iid = new Guid("bf94c121-5b05-4e6f-8000-ba598961414d");
+                                IntPtr t = IntPtr.Zero;
+                                if (Com.Call(act, 33, (IntPtr)(&iid), (IntPtr)(&t)) >= 0 && t != IntPtr.Zero)
+                                {
+                                    e.mft = t;
+                                    if (e.Setup(bps)) found = e;
+                                }
+                            }
+                            catch { }
+                            if (found == null) { e.Dispose(); try { Com.Call(act, 34); } catch { } }
+                        }
+                        Marshal.Release(act);
+                    }
+                    Mf.CoTaskMemFree(arr);
+                }
+            }
+            catch { }
+            finally { Marshal.FreeHGlobal(info); }
+            return found;
+        }
+
+        void SetU(IntPtr key, uint v)
+        {
+            lock (codecLock)
+            {
+                if (codec == IntPtr.Zero) return;
+                byte* var = stackalloc byte[24];
+                for (int i = 0; i < 24; i++) var[i] = 0;
+                *(ushort*)var = 19; *(uint*)(var + 8) = v;
+                Com.Call(codec, 9, key, (IntPtr)var);
+            }
+        }
+        void SetB(IntPtr key, bool v)
+        {
+            lock (codecLock)
+            {
+                if (codec == IntPtr.Zero) return;
+                byte* var = stackalloc byte[24];
+                for (int i = 0; i < 24; i++) var[i] = 0;
+                *(ushort*)var = 11; *(short*)(var + 8) = (short)(v ? -1 : 0);
+                Com.Call(codec, 9, key, (IntPtr)var);
+            }
+        }
+
+        static void TypeBasics(IntPtr t, IntPtr sub, int w, int h, int fps)
+        {
+            Com.Call(t, 24, KMajor, VVideo);
+            Com.Call(t, 24, KSub, sub);
+            Com.CallPL(t, 22, KSize, ((long)w << 32) | (uint)h);
+            Com.CallPL(t, 22, KRate, ((long)fps << 32) | 1);
+            Com.CallPL(t, 22, KAspect, (1L << 32) | 1);
+            Com.Call(t, 21, KInterlace, (IntPtr)2);
+        }
+
+        // One picture in, one picture out, straight away: no looking ahead, no pictures that depend on later
+        // ones, a steady number of bits, and no scheduled "fresh start" pictures (they are asked for when needed).
+        void Tune(int bps)
+        {
+            SetU(CRateMode, 0);
+            SetU(CMeanBitrate, (uint)bps);
+            SetB(KLowLatency, true);
+            SetU(CBFrames, 0);
+            SetU(CGop, 100000);
+            SetB(CCabac, true);
+        }
+
+        bool Setup(int bps)
+        {
+            IntPtr attrs = IntPtr.Zero;
+            if (Com.Call(mft, 8, (IntPtr)(&attrs)) >= 0 && attrs != IntPtr.Zero)
+            {
+                uint isAsync = 0;
+                Com.Call(attrs, 7, KAsync, (IntPtr)(&isAsync));
+                if (isAsync != 0)
+                {
+                    Com.Call(attrs, 21, KAsyncUnlock, (IntPtr)1);
+                    gen = Com.Query(mft, "2CD0BD52-BCD5-4B89-B62C-EADC0C031E7D");
+                }
+                Com.Call(attrs, 21, KLowLatency, (IntPtr)1);
+                Com.Release(ref attrs);
+                if (isAsync != 0 && gen == IntPtr.Zero) return false;
+            }
+            codec = Com.Query(mft, "901db4c7-31ce-41a2-85dc-8fa0bf41b8da");
+            Tune(bps);
+
+            IntPtr ot;
+            if (Mf.MFCreateMediaType(out ot) < 0) return false;
+            TypeBasics(ot, VH264, w, h, fps);
+            Com.Call(ot, 21, KBitrate, (IntPtr)bps);
+            Com.Call(ot, 21, KProfile, (IntPtr)77);
+            int hr = Com.Call(mft, 16, IntPtr.Zero, ot, IntPtr.Zero);
+            Com.Release(ref ot);
+            if (hr < 0) { Why = Name + " refused " + w + "x" + h + " video (0x" + hr.ToString("X8") + ")"; return false; }
+
+            IntPtr it;
+            if (Mf.MFCreateMediaType(out it) < 0) return false;
+            TypeBasics(it, VNv12, w, h, fps);
+            // Colours as HD video carries them (BT.709, 16-235).
+            Com.Call(it, 21, KMatrix, (IntPtr)2);
+            Com.Call(it, 21, KRange, (IntPtr)2);
+            Com.Call(it, 21, KPrimaries, (IntPtr)2);
+            Com.Call(it, 21, KTransfer, (IntPtr)5);
+            hr = Com.Call(mft, 15, IntPtr.Zero, it, IntPtr.Zero);
+            Com.Release(ref it);
+            if (hr < 0) { Why = Name + " refused the screen's picture format (0x" + hr.ToString("X8") + ")"; return false; }
+            Tune(bps);
+
+            uint* si = stackalloc uint[3];
+            si[0] = 0; si[1] = 0; si[2] = 0;
+            Com.Call(mft, 7, IntPtr.Zero, (IntPtr)si);
+            provides = (si[0] & 0x300) != 0;
+            outSize = (int)si[1];
+            Com.Call(mft, 23, (IntPtr)0x10000000, IntPtr.Zero);
+            Com.Call(mft, 23, (IntPtr)0x10000003, IntPtr.Zero);
+            worker = new Thread(gen != IntPtr.Zero ? new ThreadStart(PumpLoop) : new ThreadStart(WorkLoop));
+            worker.IsBackground = true; worker.Name = "encoder";
+            worker.Priority = ThreadPriority.AboveNormal;
+            worker.Start();
+            return true;
+        }
+
+        public void SetBitrate(int bps) { SetU(CMeanBitrate, (uint)bps); }
+
+        // The graphics card's encoder works in the background and says with events when it wants the next
+        // picture and when an encoded one is ready. This thread listens for those, so nothing has to poll.
+        void PumpLoop()
+        {
+            try
+            {
+                Mf.CoInitializeEx(IntPtr.Zero, 0);
+                while (true)
+                {
+                    IntPtr ev = IntPtr.Zero;
+                    int hr = Com.Call(gen, 3, IntPtr.Zero, (IntPtr)(&ev));
+                    if (hr < 0 || ev == IntPtr.Zero) break;
+                    uint type = 0;
+                    Com.Call(ev, 33, (IntPtr)(&type));
+                    Com.Release(ref ev);
+                    if (type == 601) { lock (q) { needInput++; Monitor.PulseAll(q); } }
+                    else if (type == 602) { if (Output() < 0) break; }
+                }
+            }
+            catch { }
+            lock (q) { dead = true; Monitor.PulseAll(q); }
+        }
+
+        // The software encoder does its work when it is called, so it gets a thread of its own: the next
+        // picture can be copied and prepared while this one is being encoded.
+        void WorkLoop()
+        {
+            try
+            {
+                Mf.CoInitializeEx(IntPtr.Zero, 0);
+                while (true)
+                {
+                    IntPtr s; bool key;
+                    lock (q)
+                    {
+                        while (queued == IntPtr.Zero && !stop) Monitor.Wait(q, 200);
+                        if (stop) break;
+                        s = queued; key = queuedKey;
+                    }
+                    if (key) SetU(CForceKey, 1);
+                    int hr = Com.Call(mft, 24, IntPtr.Zero, s, IntPtr.Zero);
+                    lock (q) { Com.Release(ref queued); Monitor.PulseAll(q); }
+                    if (hr < 0) break;
+                    bool bad = false;
+                    for (int i = 0; i < 8; i++)
+                    {
+                        int r = Output();
+                        if (r < 0) bad = true;
+                        if (r <= 0) break;
+                    }
+                    if (bad) break;
+                }
+            }
+            catch { }
+            lock (q) { dead = true; Monitor.PulseAll(q); }
+        }
+
+        // Takes one encoded picture from the encoder and hands it on. 1 = got one, 0 = none ready, -1 = broken.
+        int Output()
+        {
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                IntPtr sample = IntPtr.Zero, buf = IntPtr.Zero;
+                if (!provides)
+                {
+                    if (Mf.MFCreateSample(out sample) < 0) return -1;
+                    if (Mf.MFCreateMemoryBuffer((uint)Math.Max(outSize, w * h), out buf) < 0) { Com.Release(ref sample); return -1; }
+                    Com.Call(sample, 42, buf);
+                }
+                byte* ob = stackalloc byte[40];
+                for (int i = 0; i < 40; i++) ob[i] = 0;
+                *(IntPtr*)(ob + IntPtr.Size) = sample;
+                uint status = 0;
+                int hr = Com.Call(mft, 25, IntPtr.Zero, (IntPtr)1, (IntPtr)ob, (IntPtr)(&status));
+                IntPtr got = *(IntPtr*)(ob + IntPtr.Size), evs = *(IntPtr*)(ob + 3 * IntPtr.Size);
+                Com.Release(ref evs);
+                byte[] data = null;
+                try
+                {
+                    if (hr == StreamChange)
+                    {
+                        IntPtr t = IntPtr.Zero;
+                        if (Com.Call(mft, 14, IntPtr.Zero, IntPtr.Zero, (IntPtr)(&t)) >= 0 && t != IntPtr.Zero)
+                        {
+                            Com.Call(mft, 16, IntPtr.Zero, t, IntPtr.Zero);
+                            Com.Release(ref t);
+                        }
+                        continue;
+                    }
+                    if (hr == NeedMoreInput) return 0;
+                    if (hr < 0 || got == IntPtr.Zero) return -1;
+                    IntPtr cb = IntPtr.Zero;
+                    if (Com.Call(got, 41, (IntPtr)(&cb)) < 0 || cb == IntPtr.Zero) return -1;
+                    try
+                    {
+                        byte* p = null; uint max = 0, cur = 0;
+                        if (Com.Call(cb, 3, (IntPtr)(&p), (IntPtr)(&max), (IntPtr)(&cur)) < 0) return -1;
+                        data = new byte[cur];
+                        if (cur > 0) Marshal.Copy((IntPtr)p, data, 0, (int)cur);
+                        Com.Call(cb, 4);
+                    }
+                    finally { Com.Release(ref cb); }
+                }
+                finally
+                {
+                    if (got != IntPtr.Zero && got != sample) Com.Release(ref got);
+                    Com.Release(ref sample); Com.Release(ref buf);
+                }
+                Deliver(data);
+                return 1;
+            }
+            return -1;
+        }
+
+        void Deliver(byte[] data)
+        {
+            lock (q)
+            {
+                if (fedAt.Count > 0)
+                {
+                    double ms = (Stopwatch.GetTimestamp() - fedAt.Dequeue()) * 1000.0 / Stopwatch.Frequency;
+                    delayMs = delayMs <= 0 ? ms : delayMs * 0.9 + ms * 0.1;
+                }
+                if (pending > 0) pending--;
+                Monitor.PulseAll(q);
+            }
+            FrameHandler hnd = OnFrame;
+            if (hnd != null && data != null && data.Length > 0) hnd(data, IsKey(data));
+        }
+
+        // A picture that stands on its own (the decoder can start from it) carries an "IDR" slice.
+        static bool IsKey(byte[] d)
+        {
+            for (int i = 0; i + 3 < d.Length; i++)
+            {
+                if (d[i] != 0 || d[i + 1] != 0) continue;
+                int at = d[i + 2] == 1 ? i + 3 : (d[i + 2] == 0 && i + 4 < d.Length && d[i + 3] == 1) ? i + 4 : -1;
+                if (at < 0 || at >= d.Length) continue;
+                int type = d[at] & 31;
+                if (type == 5) return true;
+                if (type == 1) return false;
+                i = at;
+            }
+            return false;
+        }
+
+        // Gives the encoder one picture, waiting (briefly) until it can take it. False means the encoder has
+        // stopped working and should be opened again.
+        public bool Feed(IntPtr nv12, bool key)
+        {
+            int size = w * h * 3 / 2;
+            IntPtr buf, sample;
+            if (Mf.MFCreateMemoryBuffer((uint)size, out buf) < 0) return false;
+            if (Mf.MFCreateSample(out sample) < 0) { Com.Release(ref buf); return false; }
+            try
+            {
+                byte* p = null; uint max = 0, cur = 0;
+                if (Com.Call(buf, 3, (IntPtr)(&p), (IntPtr)(&max), (IntPtr)(&cur)) < 0) return false;
+                Mf.Copy((IntPtr)p, nv12, (UIntPtr)(uint)size);
+                Com.Call(buf, 4);
+                Com.Call(buf, 6, (IntPtr)size);
+                Com.Call(sample, 42, buf);
+                Com.CallL(sample, 36, Stopwatch.GetTimestamp() * 10000000L / Stopwatch.Frequency);
+                Com.CallL(sample, 38, 10000000L / fps);
+                bool background = gen != IntPtr.Zero;
+                lock (q)
+                {
+                    long until = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
+                    while (!dead && (background ? needInput == 0 : queued != IntPtr.Zero))
+                    {
+                        if (Stopwatch.GetTimestamp() > until) return false;
+                        Monitor.Wait(q, 50);
+                    }
+                    if (dead) return false;
+                    pending++;
+                    fedAt.Enqueue(Stopwatch.GetTimestamp());
+                    if (background) needInput--;
+                    else { queued = sample; queuedKey = key; sample = IntPtr.Zero; Monitor.PulseAll(q); }
+                }
+                if (background)
+                {
+                    if (key) SetU(CForceKey, 1);
+                    if (Com.Call(mft, 24, IntPtr.Zero, sample, IntPtr.Zero) < 0)
+                    {
+                        lock (q) { dead = true; Monitor.PulseAll(q); }
+                        return false;
+                    }
+                }
+                return true;
+            }
+            finally { Com.Release(ref sample); Com.Release(ref buf); }
+        }
+
+        public void Dispose()
+        {
+            OnFrame = null;
+            lock (q) { stop = true; Monitor.PulseAll(q); }
+            try { if (mft != IntPtr.Zero) Com.Call(mft, 23, (IntPtr)0x10000001, IntPtr.Zero); } catch { }
+            if (gen != IntPtr.Zero)
+            {
+                // "Shut down" is what makes the listening thread's wait come back.
+                IntPtr sd = Com.Query(mft, "97ec2ea4-0e42-4937-97ac-9d6d328824e1");
+                if (sd != IntPtr.Zero) { try { Com.Call(sd, 3); } catch { } Com.Release(ref sd); }
+            }
+            if (worker != null)
+            {
+                // If the encoder never lets its thread go, its objects are left alone rather than pulled from under it.
+                if (worker != Thread.CurrentThread && !worker.Join(2000)) { gen = IntPtr.Zero; codec = IntPtr.Zero; mft = IntPtr.Zero; queued = IntPtr.Zero; }
+                worker = null;
+            }
+            lock (codecLock) { Com.Release(ref codec); }
+            Com.Release(ref queued); Com.Release(ref gen); Com.Release(ref mft);
+        }
+    }
+
     // ---------------------------------------------------------------- sound
     // Windows can hand a program a copy of whatever an output device is playing ("loopback"). Nothing has to
     // be installed and nothing changes on the PC: it keeps playing through its own speakers as before.
@@ -592,15 +1310,21 @@ namespace RemoteDesktopHost
                         {
                             // Where this packet belongs in time. When nothing plays, Windows sends nothing, so
                             // the clock - not the count of samples - says how long the silence was.
-                            long at = qpc != 0
-                                ? (long)(qpc * (double)srcRate / 10000000.0)
-                                : (long)(Stopwatch.GetTimestamp() * (double)srcRate / Stopwatch.Frequency) - frames;
-                            if (first || Math.Abs(at - origin - srcPos) > srcRate / 16)
+                            // (Flag 4 is Windows saying the time on this packet can't be trusted: then it simply follows the last one.)
+                            bool timed = qpc != 0 && (flags & 4) == 0;
+                            long at = timed ? (long)(qpc * (double)srcRate / 10000000.0)
+                                : first ? (long)(Stopwatch.GetTimestamp() * (double)srcRate / Stopwatch.Frequency) - frames
+                                : origin + srcPos;
+                            long off = first ? 0 : at - origin - srcPos;
+                            if (first || Math.Abs(off) > srcRate / 16)
                             {
                                 Flush();
                                 if (first) { origin = at; first = false; }
                                 srcPos = at - origin; sumL = 0; sumR = 0; cnt = 0;
                             }
+                            // The sound card's clock and the PC's clock drift apart slowly. Follow that, so it
+                            // never adds up to a jump (which would be heard as a click or a dropped bit of sound).
+                            else origin += off / 32;
                             if ((flags & 2) != 0) { Flush(); sumL = 0; sumR = 0; cnt = 0; }   // marked as silence
                             else
                             {
@@ -800,6 +1524,14 @@ namespace RemoteDesktopHost
         SoundTap sound;
         Thread soundTx;
         volatile int fps, kbps;
+        // Video (H.264) instead of still pictures, when the viewer's browser can decode it.
+        const int MinBitrate = 500000;
+        readonly object frameLock = new object();
+        volatile bool vidOn, vidKey;
+        volatile string encPref = "auto", vidMode = "", vidWhy = "";
+        volatile int bitrate, smallFrames, encMs;
+        int vidW, vidH, vidFails;
+        long vidRetryAt, lastDown, lastUp, vBestCur = long.MaxValue, vBestPrev = long.MaxValue, vBestAt, vBest = long.MaxValue, behindSince = -1;
 
         public bool Counted = true;
         public bool Authed;
@@ -807,6 +1539,8 @@ namespace RemoteDesktopHost
         public int Fps { get { return clock.ElapsedMilliseconds - statStart > 2500 ? 0 : fps; } }
         public int Kbps { get { return clock.ElapsedMilliseconds - statStart > 2500 ? 0 : kbps; } }
         public int Screen { get { return screen; } }
+        public string Video { get { return vidMode; } }
+        public int EncodeMs { get { return encMs; } }
 
         public Session(HostApp host, WebSocket ws) { this.host = host; this.ws = ws; }
 
@@ -942,7 +1676,7 @@ namespace RemoteDesktopHost
             {
                 if (sound == null) return;
                 // The connection can't keep up: throw away what is waiting rather than play it late.
-                if (soundQ.Count >= 40) soundQ.Clear();
+                if (soundQ.Count >= 25) soundQ.Clear();
                 soundQ.Enqueue(pkt);
                 Monitor.Pulse(soundQ);
             }
@@ -1109,9 +1843,29 @@ namespace RemoteDesktopHost
                 case "q":
                 {
                     string q = Str(m, "q");
-                    if (q == "auto" || q == "max" || q == "high" || q == "mid" || q == "low" || q == "min") { quality = q; forceKey = true; PushInfo(); Touched(); }
+                    if (q == "auto" || q == "max" || q == "high" || q == "mid" || q == "low" || q == "min")
+                    {
+                        quality = q; forceKey = true;
+                        int top = MaxBitrate();
+                        if (bitrate > 0) bitrate = Math.Min(top, Math.Max(bitrate, top / 3));
+                        PushInfo(); Touched();
+                    }
                     break;
                 }
+                case "vid":
+                {
+                    // The viewer says whether its browser can show video, and which encoder it would like.
+                    string e = Str(m, "enc");
+                    if (e == "auto" || e == "cpu") encPref = e;
+                    vidOn = Num(m, "on") != 0;
+                    vidRetryAt = 0; vidFails = 0;
+                    Touched();
+                    break;
+                }
+                case "kf":
+                    // The viewer's decoder lost its place: send a picture it can start from.
+                    vidKey = true; wake.Set();
+                    break;
                 case "ack":
                 {
                     int n = Int(m, "n");
@@ -1134,6 +1888,7 @@ namespace RemoteDesktopHost
                             if (window < 10) window++;
                             autoQ = Math.Min(80, autoQ + 3);
                         }
+                        if (vidMode.Length > 0) TuneBitrate(rtt, nowMs);
                         Interlocked.Exchange(ref ackedFrames, n);
                         wake.Set();
                     }
@@ -1165,6 +1920,7 @@ namespace RemoteDesktopHost
               .Append(",\"blocked\":").Append(blocked ? "true" : "false")
               .Append(",\"q\":\"").Append(quality).Append("\"")
               .Append(",\"snd\":true")
+              .Append(",\"vid\":true,\"vmode\":\"").Append(vidMode).Append("\"")
               .Append(",\"name\":").Append(HostApp.J(cfg.Name.Length > 0 ? cfg.Name : cfg.HostId))
               .Append("}}");
             SendJson(sb.ToString());
@@ -1184,6 +1940,19 @@ namespace RemoteDesktopHost
                 Native.ThreadDpi();
                 while (!closed)
                 {
+                    if (vidOn && clock.ElapsedMilliseconds >= Interlocked.Read(ref vidRetryAt))
+                    {
+                        bool ran = false;
+                        try { ran = VideoLoop(); } catch { }
+                        if (closed) break;
+                        vidFails = ran ? 0 : vidFails + 1;
+                        if (!ran && vidFails == 1)
+                            host.Log("Smooth video isn't possible right now (" + (vidWhy.Length > 0 ? vidWhy : "unknown reason") + "). Sending still pictures and trying again shortly.");
+                        Interlocked.Exchange(ref vidRetryAt, clock.ElapsedMilliseconds + (ran ? 0 : Math.Min(10000, 3000 * vidFails)));
+                        // Back to still pictures (the viewer asked, or video isn't possible right now): begin with a whole one.
+                        monSig = ""; lastMonCheck = -100000; forceKey = true;
+                        continue;
+                    }
                     // Never run ahead of the connection: wait until the viewer has caught up.
                     if (sentFrames - ackedFrames >= window) { wake.WaitOne(20); continue; }
                     long now = clock.ElapsedMilliseconds;
@@ -1399,6 +2168,8 @@ namespace RemoteDesktopHost
             for (int i = 0; i < blobs.Length; i++) total += 12 + blobs[i].Length;
             byte[] msg = new byte[total];
             int o = 0;
+            lock (frameLock)
+            {
             uint id = (uint)(sentFrames + 1);
             msg[o++] = 2;
             Put32(msg, ref o, id);
@@ -1415,8 +2186,14 @@ namespace RemoteDesktopHost
             sendAt[id & 63] = clock.ElapsedMilliseconds;
             Interlocked.Increment(ref sentFrames);
             if (!SendSealed(msg, msg.Length)) return;
+            Count(total);
+            }
+        }
+
+        void Count(int bytes)
+        {
             long t = clock.ElapsedMilliseconds;
-            statBytes += total; statFrames++;
+            statBytes += bytes; statFrames++;
             if (t - statStart >= 1000)
             {
                 long span = Math.Max(1, t - statStart);
@@ -1424,6 +2201,237 @@ namespace RemoteDesktopHost
                 statStart = t; statBytes = 0; statFrames = 0;
             }
         }
+
+        // ---------------------------------------------------------------- the picture, as video
+        // When the viewer's browser can decode H.264, the screen goes out as real video instead of still pictures:
+        // Windows hands over each finished picture (no copying the whole screen, no hunting for what changed), a
+        // video encoder squeezes it, and it leaves straight away.
+
+        // The most bits per second each "Picture" setting may use, for a 1920x1080 screen (others in proportion).
+        int MaxBitrate()
+        {
+            int full;
+            switch (quality)
+            {
+                case "max": full = 24000000; break;
+                case "high": full = 12000000; break;
+                case "mid": full = 6000000; break;
+                case "low": full = 3000000; break;
+                case "min": full = 1200000; break;
+                default: full = 16000000; break;
+            }
+            return (int)(full * SizeFactor());
+        }
+        double SizeFactor() { return Math.Max(0.4, Math.Min(3.0, vidW * (double)vidH / (1920.0 * 1080.0))); }
+
+        // Judges the connection by how long pictures take to be confirmed, compared with its own best time:
+        // slower than usual means they are queueing somewhere, so send fewer bits; as quick as usual while the
+        // current amount is really being used means there is room for more.
+        void TuneBitrate(long rtt, long nowMs)
+        {
+            if (nowMs - vBestAt > 10000) { vBestPrev = vBestCur; vBestCur = long.MaxValue; vBestAt = nowMs; }
+            if (rtt < vBestCur) vBestCur = rtt;
+            long best = Math.Min(vBestCur, vBestPrev);
+            Interlocked.Exchange(ref vBest, best);
+            int br = bitrate;
+            if (br <= 0) return;
+            if (rtt > best + Math.Max(60, best / 2))
+            {
+                if (nowMs - lastDown > 500) { br = Math.Max(MinBitrate, br / 5 * 4); lastDown = nowMs; }
+            }
+            else if (rtt < best + Math.Max(30, best / 4) && nowMs - lastUp > 400 && nowMs - lastDown > 2500 && kbps * 1000L > br / 2)
+            {
+                br += br / 10 + 100000; lastUp = nowMs;
+            }
+            bitrate = Math.Max(MinBitrate, Math.Min(MaxBitrate(), br));
+        }
+
+        // True while the viewer is further behind than this connection normally runs. Waiting then, instead of
+        // adding to the queue, is what keeps the delay short: the next picture sent is the newest one.
+        bool Behind(long now)
+        {
+            int acked = Volatile.Read(ref ackedFrames);
+            int flying = Volatile.Read(ref sentFrames) - acked;
+            if (flying <= 0) { behindSince = -1; return false; }
+            long best = Interlocked.Read(ref vBest);
+            if (best == long.MaxValue) best = 120;
+            bool behind = flying >= 30 || now - sendAt[(acked + 1) & 63] > best + Math.Max(90, best / 2);
+            if (!behind) { behindSince = -1; return false; }
+            if (behindSince < 0) behindSince = now;
+            if (now - behindSince > 3000)
+            {
+                // Nothing confirmed for seconds. Rather than freeze for good over one lost confirmation, start over.
+                Interlocked.Exchange(ref ackedFrames, Volatile.Read(ref sentFrames));
+                behindSince = -1; vidKey = true;
+                return false;
+            }
+            return true;
+        }
+
+        H264Enc OpenEncoder(bool processor)
+        {
+            // The one asked for first; if that one won't start, the other is better than no video at all.
+            H264Enc e = H264Enc.Open(vidW, vidH, 60, bitrate, !processor);
+            if (e == null) e = H264Enc.Open(vidW, vidH, 60, bitrate, processor);
+            return e;
+        }
+
+        // Called on the encoder's thread with each encoded picture.
+        void SendVideo(byte[] data, bool key)
+        {
+            if (closed) return;
+            byte[] msg = new byte[10 + data.Length];
+            int o = 0;
+            lock (frameLock)
+            {
+                uint id = (uint)(sentFrames + 1);
+                msg[o++] = 5;
+                msg[o++] = (byte)(key ? 1 : 0);
+                Put32(msg, ref o, id);
+                Put16(msg, ref o, vidW); Put16(msg, ref o, vidH);
+                Buffer.BlockCopy(data, 0, msg, o, data.Length);
+                sendAt[id & 63] = clock.ElapsedMilliseconds;
+                Interlocked.Increment(ref sentFrames);
+                smallFrames = data.Length < 2500 ? smallFrames + 1 : 0;
+                if (!SendSealed(msg, msg.Length)) return;
+                Count(msg.Length);
+            }
+        }
+
+        // Runs until the viewer leaves or turns video off. False = video can't be done right now (lock screen,
+        // administrator prompt, a PC with no such encoder): the caller carries on with still pictures for a while.
+        bool VideoLoop()
+        {
+            DxCap cap = null; H264Enc enc = null;
+            IntPtr nv = IntPtr.Zero;
+            string sig = "", curKey = "", pref = "";
+            int monX = 0, monY = 0, lost = 0, refine = 0, sentRate = 0, fed = 0;
+            long lastMon = -100000, lastCur = -100000, lastFeed = -100000, stuckSince = -1;
+            bool have = false, needKey = true, processor = false;
+            try
+            {
+                Mf.CoInitializeEx(IntPtr.Zero, 0);
+                while (!closed && vidOn)
+                {
+                    long now = clock.ElapsedMilliseconds;
+                    if (cap == null || enc == null || monDirty || now - lastMon > 2000 || pref != encPref)
+                    {
+                        lastMon = now; monDirty = false;
+                        List<Mon> mons = Native.Monitors(true);
+                        if (mons.Count == 0) { Thread.Sleep(400); continue; }
+                        int idx = screen;
+                        if (idx < 0 || idx >= mons.Count)
+                        {
+                            idx = 0;
+                            for (int k = 0; k < mons.Count; k++) if (mons[k].Primary) { idx = k; break; }
+                            screen = idx;
+                        }
+                        Mon mon = mons[idx];
+                        StringBuilder sb = new StringBuilder().Append(idx);
+                        foreach (Mon mm in mons) sb.Append('|').Append(mm.X).Append(',').Append(mm.Y).Append(',').Append(mm.W).Append(',').Append(mm.H);
+                        if (cap == null || enc == null || sb.ToString() != sig || pref != encPref)
+                        {
+                            bool keepEncoder = enc != null && !enc.Dead && pref == encPref && vidW == (mon.W & ~1) && vidH == (mon.H & ~1);
+                            if (cap != null) { cap.Dispose(); cap = null; }
+                            cap = DxCap.Open(mon.X, mon.Y, mon.W, mon.H);
+                            if (cap == null) { vidWhy = "Windows won't hand over the screen that way at the moment: lock screen, an administrator prompt, or an older graphics driver"; return false; }
+                            sig = sb.ToString(); monX = mon.X; monY = mon.Y;
+                            if (!keepEncoder)
+                            {
+                                if (enc != null) { enc.Dispose(); enc = null; }
+                                if (pref != encPref) processor = false;
+                                pref = encPref;
+                                vidW = mon.W & ~1; vidH = mon.H & ~1;
+                                if (vidW < 64 || vidH < 64) { vidWhy = "the screen is too small"; return false; }
+                                bitrate = Math.Min(MaxBitrate(), (int)(6000000 * SizeFactor()));
+                                H264Enc.Why = "";
+                                enc = OpenEncoder(processor || pref == "cpu");
+                                if (enc == null) { string w = H264Enc.Why; vidWhy = w.Length > 0 ? w : "this PC has no usable video encoder"; return false; }
+                                enc.OnFrame = SendVideo;
+                                sentRate = bitrate; fed = 0;
+                                if (nv != IntPtr.Zero) Marshal.FreeHGlobal(nv);
+                                nv = Marshal.AllocHGlobal(vidW * vidH * 3 / 2);
+                                vidMode = enc.Hardware ? "gpu" : "cpu";
+                                host.Log("Sending video: " + vidW + "x" + vidH + ", " + (enc.Hardware ? "graphics card (" + enc.Name + ")" : "processor (" + enc.Name + ")") + ".");
+                            }
+                            have = false; needKey = true; stuckSince = -1;
+                            PushInfo();
+                        }
+                    }
+                    if (blocked) { blocked = false; PushInfo(); }
+                    if (now - lastCur >= 30) { if (SendCursor(monX, monY, cap.W, cap.H, ref curKey)) lastCur = now; }
+
+                    // Never run ahead: not of the encoder, and not of the connection.
+                    bool busy = enc.Pending >= 2;
+                    if (busy && stuckSince < 0) stuckSince = now;
+                    if (!busy) stuckSince = -1;
+                    if (enc.Dead || (busy && now - stuckSince > 1500))
+                    {
+                        enc.Dispose(); enc = null;
+                        if (++lost > 3) { vidWhy = "the video encoder stopped answering"; return false; }
+                        continue;
+                    }
+                    if (busy || Behind(now)) { wake.WaitOne(4); continue; }
+                    if (now - lastFeed < 15) { wake.WaitOne((int)(15 - (now - lastFeed))); continue; }
+
+                    int r = cap.Acquire(!have ? 250 : refine > 0 ? (int)Math.Max(1, Math.Min(40, lastFeed + 40 - now)) : 50);
+                    if (r < 0)
+                    {
+                        // Resolution change, lock screen or administrator prompt: open the screen again, or give up for now.
+                        cap.Dispose(); cap = null;
+                        if (++lost > 2) { vidWhy = "the screen is locked, changing, or showing an administrator prompt"; return false; }
+                        Thread.Sleep(150);
+                        continue;
+                    }
+                    now = clock.ElapsedMilliseconds;
+                    bool feed = false;
+                    if (r == 1)
+                    {
+                        Nv12.Convert(cap.Data, cap.Pitch, nv, vidW, vidH, cap.DirtyTop, cap.DirtyBottom);
+                        cap.DirtyTop = cap.H; cap.DirtyBottom = 0;
+                        have = true; feed = true; lost = 0;
+                        refine = 45; smallFrames = 0;
+                    }
+                    else if (have && (needKey || vidKey)) feed = true;
+                    else if (have && refine > 0 && now - lastFeed >= 40)
+                    {
+                        // Nothing is moving: send the same picture again a few times. The encoder spends those bits on
+                        // sharpening it, and they cost next to nothing once it is as sharp as it gets.
+                        if (smallFrames >= 3) refine = 0; else { feed = true; refine--; }
+                    }
+                    if (!feed) continue;
+                    bool key = needKey || vidKey;
+                    int br = bitrate;
+                    if (Math.Abs(br - sentRate) * 20L > sentRate) { enc.SetBitrate(br); sentRate = br; }
+                    if (!enc.Feed(nv, key))
+                    {
+                        enc.Dispose(); enc = null;
+                        if (++lost > 3) { vidWhy = "the video encoder stopped taking pictures"; return false; }
+                        continue;
+                    }
+                    if (key) { needKey = false; vidKey = false; }
+                    lastFeed = now; fed++;
+                    encMs = (int)Math.Round(enc.DelayMs);
+                    // The graphics card can be too busy (a game, another video) to answer in good time. On
+                    // "automatic", the processor takes over in that case.
+                    if (enc.Hardware && pref == "auto" && !processor && fed > 120 && enc.DelayMs > 60)
+                    {
+                        processor = true;
+                        enc.Dispose(); enc = null;
+                    }
+                }
+                return true;
+            }
+            catch (Exception ex) { vidWhy = ex.Message; return false; }
+            finally
+            {
+                vidMode = "";
+                if (enc != null) enc.Dispose();
+                if (cap != null) cap.Dispose();
+                if (nv != IntPtr.Zero) Marshal.FreeHGlobal(nv);
+            }
+        }
+
 
         // The viewer draws its own pointer, so all it needs is the pointer's shape and where it is.
         bool SendCursor(int monX, int monY, int w, int h, ref string last)
@@ -1971,6 +2979,7 @@ namespace RemoteDesktopHost
 
         public void Start()
         {
+            Mf.FullSpeed();
             LoadConfig(true);
             admin.Prefixes.Add(origin + "/");
             admin.Start();
@@ -2101,7 +3110,8 @@ namespace RemoteDesktopHost
             sb.Append(",\"locked\":").Append(locked);
             if (v == null) sb.Append(",\"viewer\":null");
             else sb.Append(",\"viewer\":{\"secs\":").Append((int)(DateTime.UtcNow - v.Since).TotalSeconds)
-                   .Append(",\"screen\":").Append(v.Screen + 1).Append(",\"fps\":").Append(v.Fps).Append(",\"kbps\":").Append(v.Kbps).Append('}');
+                   .Append(",\"screen\":").Append(v.Screen + 1).Append(",\"fps\":").Append(v.Fps).Append(",\"kbps\":").Append(v.Kbps)
+                   .Append(",\"video\":\"").Append(v.Video).Append("\",\"encodeMs\":").Append(v.EncodeMs).Append('}');
             sb.Append(",\"log\":[");
             lock (log) { for (int i = 0; i < log.Count; i++) { if (i > 0) sb.Append(','); sb.Append(J(log[i])); } }
             return sb.Append("]}").ToString();
@@ -2162,7 +3172,12 @@ namespace RemoteDesktopHost
 }
 '@
 
-Add-Type -TypeDefinition $source -ReferencedAssemblies 'System.Windows.Forms', 'System.Drawing', 'System.Web.Extensions'
+# The video part reads the screen's memory directly, which needs the compiler's "unsafe" switch.
+$compile = New-Object System.CodeDom.Compiler.CompilerParameters
+$compile.GenerateInMemory = $true
+$compile.CompilerOptions = '/unsafe /optimize+'
+[void]$compile.ReferencedAssemblies.AddRange([string[]]@('System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Web.Extensions.dll'))
+Add-Type -TypeDefinition $source -CompilerParameters $compile
 [RemoteDesktopHost.Native]::InitDpi()
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
