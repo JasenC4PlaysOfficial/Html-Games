@@ -512,11 +512,31 @@ namespace RemoteDesktopHost
 
         IntPtr device, context, dupl, staging, meta;
         int metaSize;
-        bool mapped, first = true;
+        bool mapped, first = true, gone;
+        static readonly object gate = new object();
+        static DxCap live;
         public int W, H, Pitch, DirtyTop, DirtyBottom;
         public IntPtr Data;
 
+        // Windows gives a program only one copy of a screen at a time. A session that is still letting go of
+        // its copy gets a moment to finish; one that never will (its thread is stuck inside a driver that
+        // stopped answering) has the copy taken away, so the next session isn't left without video.
         public static DxCap Open(int x, int y, int w, int h)
+        {
+            for (int i = 0; i < 40; i++)
+            {
+                lock (gate) { if (live == null) break; }
+                Thread.Sleep(50);
+            }
+            DxCap old;
+            lock (gate) { old = live; live = null; }
+            if (old != null) old.Dispose();
+            DxCap cap = OpenNow(x, y, w, h);
+            if (cap != null) { lock (gate) { live = cap; } }
+            return cap;
+        }
+
+        static DxCap OpenNow(int x, int y, int w, int h)
         {
             IntPtr factory;
             Guid iid = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
@@ -584,6 +604,11 @@ namespace RemoteDesktopHost
         // -1 = the screen went away (resolution change, lock screen, administrator prompt): open it again.
         // DirtyTop / DirtyBottom grow to cover every row that changed; the caller resets them once it has used them.
         public int Acquire(int timeoutMs)
+        {
+            lock (this) { return gone ? -1 : AcquireNow(timeoutMs); }
+        }
+
+        int AcquireNow(int timeoutMs)
         {
             Unmap();
             byte* info = stackalloc byte[48];
@@ -657,9 +682,15 @@ namespace RemoteDesktopHost
 
         public void Dispose()
         {
-            try { if (context != IntPtr.Zero) Unmap(); } catch { }
-            Com.Release(ref dupl); Com.Release(ref staging); Com.Release(ref context); Com.Release(ref device);
-            if (meta != IntPtr.Zero) { Marshal.FreeHGlobal(meta); meta = IntPtr.Zero; metaSize = 0; }
+            lock (gate) { if (live == this) live = null; }
+            lock (this)
+            {
+                if (gone) return;
+                gone = true;
+                try { if (context != IntPtr.Zero) Unmap(); } catch { }
+                Com.Release(ref dupl); Com.Release(ref staging); Com.Release(ref context); Com.Release(ref device);
+                if (meta != IntPtr.Zero) { Marshal.FreeHGlobal(meta); meta = IntPtr.Zero; metaSize = 0; }
+            }
         }
     }
 
@@ -1128,11 +1159,24 @@ namespace RemoteDesktopHost
             finally { Com.Release(ref sample); Com.Release(ref buf); }
         }
 
+        // Closes the encoder on a thread of its own. Closing means calling into the graphics driver, and a
+        // driver that stops answering there must not freeze the session - or keep hold of the screen copy.
+        public void DisposeLater()
+        {
+            OnFrame = null;
+            lock (q) { stop = true; Monitor.PulseAll(q); }
+            Thread t = new Thread(delegate() { try { Dispose(); } catch { } });
+            t.IsBackground = true; t.Name = "encoder-close";
+            t.Start();
+        }
+
         public void Dispose()
         {
             OnFrame = null;
             lock (q) { stop = true; Monitor.PulseAll(q); }
-            try { if (mft != IntPtr.Zero) Com.Call(mft, 23, (IntPtr)0x10000001, IntPtr.Zero); } catch { }
+            // "End of streaming" is only said to the software encoder. AMD's graphics card encoder has been seen
+            // to never come back from it; for that kind, "shut down" (below) is the proper way to stop anyway.
+            try { if (mft != IntPtr.Zero && gen == IntPtr.Zero) Com.Call(mft, 23, (IntPtr)0x10000001, IntPtr.Zero); } catch { }
             if (gen != IntPtr.Zero)
             {
                 // "Shut down" is what makes the listening thread's wait come back.
@@ -1529,6 +1573,9 @@ namespace RemoteDesktopHost
         readonly object frameLock = new object();
         volatile bool vidOn, vidKey;
         volatile string encPref = "auto", vidMode = "", vidWhy = "";
+        long loopBeat;                 // when the video loop last went round (0 = not running)
+        int capGen;                    // goes up when a stuck picture thread is left behind and replaced
+        static long hwBadUntil;        // the graphics card's encoder hung: leave it alone until then
         volatile int bitrate, smallFrames, encMs;
         int vidW, vidH, vidFails;
         long vidRetryAt, lastDown, lastUp, vBestCur = long.MaxValue, vBestPrev = long.MaxValue, vBestAt, vBest = long.MaxValue, behindSince = -1;
@@ -1759,6 +1806,7 @@ namespace RemoteDesktopHost
                         if (d != null) OnControl(d);
                     }
                     else if (plain[0] == 3) OnChunk(plain);
+                    CheckCapture();
                 }
             }
             catch { }
@@ -1771,6 +1819,23 @@ namespace RemoteDesktopHost
                 host.SessionEnded(this);
                 try { ws.Dispose(); } catch { }
             }
+        }
+
+        // The picture thread can get stuck inside a graphics driver that stops answering. A stuck thread can't be
+        // freed, so it is left behind and a new one takes over - without the graphics card's encoder for a while.
+        void CheckCapture()
+        {
+            long beat = Interlocked.Read(ref loopBeat);
+            if (beat == 0 || closed || clock.ElapsedMilliseconds - beat < 8000) return;
+            Interlocked.Exchange(ref loopBeat, 0);
+            Interlocked.Increment(ref capGen);
+            Interlocked.Exchange(ref hwBadUntil, DateTime.UtcNow.AddMinutes(30).Ticks);
+            vidMode = ""; vidFails = 0;
+            Interlocked.Exchange(ref vidRetryAt, 0);
+            host.Log("The video encoder stopped answering. Starting the picture again, without the graphics card's encoder for a while.");
+            Thread cap = new Thread(CaptureLoop);
+            cap.IsBackground = true; cap.Name = "capture";
+            cap.Start();
         }
 
         public void ReleaseAll()
@@ -1938,13 +2003,14 @@ namespace RemoteDesktopHost
             try
             {
                 Native.ThreadDpi();
-                while (!closed)
+                int myGen = Volatile.Read(ref capGen);
+                while (!closed && myGen == Volatile.Read(ref capGen))
                 {
                     if (vidOn && clock.ElapsedMilliseconds >= Interlocked.Read(ref vidRetryAt))
                     {
                         bool ran = false;
-                        try { ran = VideoLoop(); } catch { }
-                        if (closed) break;
+                        try { ran = VideoLoop(myGen); } catch { }
+                        if (closed || myGen != Volatile.Read(ref capGen)) break;
                         vidFails = ran ? 0 : vidFails + 1;
                         if (!ran && vidFails == 1)
                             host.Log("Smooth video isn't possible right now (" + (vidWhy.Length > 0 ? vidWhy : "unknown reason") + "). Sending still pictures and trying again shortly.");
@@ -2270,6 +2336,7 @@ namespace RemoteDesktopHost
 
         H264Enc OpenEncoder(bool processor)
         {
+            if (DateTime.UtcNow.Ticks < Interlocked.Read(ref hwBadUntil)) processor = true;
             // The one asked for first; if that one won't start, the other is better than no video at all.
             H264Enc e = H264Enc.Open(vidW, vidH, 60, bitrate, !processor);
             if (e == null) e = H264Enc.Open(vidW, vidH, 60, bitrate, processor);
@@ -2300,7 +2367,7 @@ namespace RemoteDesktopHost
 
         // Runs until the viewer leaves or turns video off. False = video can't be done right now (lock screen,
         // administrator prompt, a PC with no such encoder): the caller carries on with still pictures for a while.
-        bool VideoLoop()
+        bool VideoLoop(int myGen)
         {
             DxCap cap = null; H264Enc enc = null;
             IntPtr nv = IntPtr.Zero;
@@ -2311,9 +2378,10 @@ namespace RemoteDesktopHost
             try
             {
                 Mf.CoInitializeEx(IntPtr.Zero, 0);
-                while (!closed && vidOn)
+                while (!closed && vidOn && myGen == Volatile.Read(ref capGen))
                 {
                     long now = clock.ElapsedMilliseconds;
+                    Interlocked.Exchange(ref loopBeat, now);
                     if (cap == null || enc == null || monDirty || now - lastMon > 2000 || pref != encPref)
                     {
                         lastMon = now; monDirty = false;
@@ -2338,13 +2406,14 @@ namespace RemoteDesktopHost
                             sig = sb.ToString(); monX = mon.X; monY = mon.Y;
                             if (!keepEncoder)
                             {
-                                if (enc != null) { enc.Dispose(); enc = null; }
+                                if (enc != null) { enc.DisposeLater(); enc = null; }
                                 if (pref != encPref) processor = false;
                                 pref = encPref;
                                 vidW = mon.W & ~1; vidH = mon.H & ~1;
                                 if (vidW < 64 || vidH < 64) { vidWhy = "the screen is too small"; return false; }
                                 bitrate = Math.Min(MaxBitrate(), (int)(6000000 * SizeFactor()));
                                 H264Enc.Why = "";
+                                Interlocked.Exchange(ref loopBeat, clock.ElapsedMilliseconds);
                                 enc = OpenEncoder(processor || pref == "cpu");
                                 if (enc == null) { string w = H264Enc.Why; vidWhy = w.Length > 0 ? w : "this PC has no usable video encoder"; return false; }
                                 enc.OnFrame = SendVideo;
@@ -2367,7 +2436,7 @@ namespace RemoteDesktopHost
                     if (!busy) stuckSince = -1;
                     if (enc.Dead || (busy && now - stuckSince > 1500))
                     {
-                        enc.Dispose(); enc = null;
+                        enc.DisposeLater(); enc = null;
                         if (++lost > 3) { vidWhy = "the video encoder stopped answering"; return false; }
                         continue;
                     }
@@ -2405,7 +2474,7 @@ namespace RemoteDesktopHost
                     if (Math.Abs(br - sentRate) * 20L > sentRate) { enc.SetBitrate(br); sentRate = br; }
                     if (!enc.Feed(nv, key))
                     {
-                        enc.Dispose(); enc = null;
+                        enc.DisposeLater(); enc = null;
                         if (++lost > 3) { vidWhy = "the video encoder stopped taking pictures"; return false; }
                         continue;
                     }
@@ -2417,7 +2486,7 @@ namespace RemoteDesktopHost
                     if (enc.Hardware && pref == "auto" && !processor && fed > 120 && enc.DelayMs > 60)
                     {
                         processor = true;
-                        enc.Dispose(); enc = null;
+                        enc.DisposeLater(); enc = null;
                     }
                 }
                 return true;
@@ -2425,9 +2494,10 @@ namespace RemoteDesktopHost
             catch (Exception ex) { vidWhy = ex.Message; return false; }
             finally
             {
-                vidMode = "";
-                if (enc != null) enc.Dispose();
+                // The screen copy first: nothing that happens while closing the encoder may keep hold of it.
                 if (cap != null) cap.Dispose();
+                if (enc != null) enc.DisposeLater();
+                if (myGen == Volatile.Read(ref capGen)) { vidMode = ""; Interlocked.Exchange(ref loopBeat, 0); }
                 if (nv != IntPtr.Zero) Marshal.FreeHGlobal(nv);
             }
         }
