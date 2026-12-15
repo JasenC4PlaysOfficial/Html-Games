@@ -1248,6 +1248,169 @@ namespace RemoteDesktopHost
         [PreserveSig] int GetNextPacketSize(out uint frames);
     }
 
+    // The viewer's microphone. Windows has no way for a program to simply "be" a microphone, so the sound is played
+    // into the playing end of a virtual sound cable (VB-CABLE and the like); apps on the PC then pick the cable's
+    // other end as their microphone. Without such a cable on the PC there is nothing to play into, and the viewer
+    // is not offered the button.
+    class MicOut
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 1)]
+        struct WAVEOUTCAPS
+        {
+            public ushort wMid, wPid; public uint vDriverVersion;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string szPname;
+            public uint dwFormats; public ushort wChannels, wReserved1; public uint dwSupport;
+        }
+        [StructLayout(LayoutKind.Sequential, Pack = 1)]
+        struct WAVEFORMATEX { public ushort wFormatTag, nChannels; public uint nSamplesPerSec, nAvgBytesPerSec; public ushort nBlockAlign, wBitsPerSample, cbSize; }
+
+        [DllImport("winmm.dll")] static extern uint waveOutGetNumDevs();
+        [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern uint waveOutGetDevCapsW(UIntPtr id, out WAVEOUTCAPS caps, uint size);
+        [DllImport("winmm.dll")] static extern uint waveOutMessage(IntPtr h, uint msg, ref uint p1, ref uint p2);
+        [DllImport("winmm.dll")] static extern uint waveOutOpen(out IntPtr h, uint id, ref WAVEFORMATEX fmt, IntPtr cb, IntPtr inst, uint flags);
+        [DllImport("winmm.dll")] static extern uint waveOutPrepareHeader(IntPtr h, IntPtr hdr, uint size);
+        [DllImport("winmm.dll")] static extern uint waveOutUnprepareHeader(IntPtr h, IntPtr hdr, uint size);
+        [DllImport("winmm.dll")] static extern uint waveOutWrite(IntPtr h, IntPtr hdr, uint size);
+        [DllImport("winmm.dll")] static extern uint waveOutReset(IntPtr h);
+        [DllImport("winmm.dll")] static extern uint waveOutClose(IntPtr h);
+        [DllImport("kernel32.dll", EntryPoint = "RtlZeroMemory")] static extern void Zero(IntPtr p, UIntPtr n);
+
+        static readonly int[] StepTab = {
+            7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118,
+            130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060,
+            1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484,
+            7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767 };
+        static readonly int[] IndexTab = { -1, -1, -1, -1, 2, 4, 6, 8 };
+
+        // A WAVEHDR, laid out by hand because it has to stay at one address while Windows plays it.
+        static readonly int P = IntPtr.Size, HdrSize = 4 * IntPtr.Size + 16, OffLen = IntPtr.Size, OffUser = IntPtr.Size + 8, OffFlags = 2 * IntPtr.Size + 8;
+
+        // Finds the playing end of a virtual cable, and the name apps see for its recording end.
+        public static bool Find(out int id, out string micName)
+        {
+            id = -1; micName = "";
+            try
+            {
+                uint preferred = 0xFFFFFFFF, flags = 0;
+                try { waveOutMessage(new IntPtr(IntPtr.Size == 8 ? 0xFFFFFFFFL : -1L), 0x2015, ref preferred, ref flags); } catch { }
+                uint n = Math.Min(waveOutGetNumDevs(), 64); int best = 0;
+                for (uint i = 0; i < n; i++)
+                {
+                    WAVEOUTCAPS c;
+                    if (waveOutGetDevCapsW((UIntPtr)i, out c, (uint)Marshal.SizeOf(typeof(WAVEOUTCAPS))) != 0) continue;
+                    // Played into the PC's own speakers' device, the microphone would come straight back with the PC's sound.
+                    if (i == preferred) continue;
+                    string nm = c.szPname ?? ""; int score = 0; string mic = "";
+                    if (nm.StartsWith("CABLE Input", StringComparison.OrdinalIgnoreCase)) { score = 3; mic = "CABLE Output (VB-Audio Virtual Cable)"; }
+                    else if (nm.StartsWith("Line 1 (Virtual Audio Cable", StringComparison.OrdinalIgnoreCase)) { score = 2; mic = "Line 1 (Virtual Audio Cable)"; }
+                    else if (nm.StartsWith("VoiceMeeter Input", StringComparison.OrdinalIgnoreCase)) { score = 1; mic = "VoiceMeeter Output"; }
+                    if (score > best) { best = score; id = (int)i; micName = mic; }
+                }
+            }
+            catch { id = -1; }
+            return id >= 0;
+        }
+
+        // Unpacks one piece (4 bits a sample) into "pcm". Returns how many samples.
+        public static int Decode(byte[] src, int off, int n, int pred, int idx, short[] pcm)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                int c = (src[off + (i >> 1)] >> ((i & 1) * 4)) & 15, step = StepTab[idx], d = step >> 3;
+                if ((c & 4) != 0) d += step;
+                if ((c & 2) != 0) d += step >> 1;
+                if ((c & 1) != 0) d += step >> 2;
+                pred += (c & 8) != 0 ? -d : d;
+                if (pred > 32767) pred = 32767; else if (pred < -32768) pred = -32768;
+                idx += IndexTab[c & 7];
+                if (idx < 0) idx = 0; else if (idx > 88) idx = 88;
+                pcm[i] = (short)pred;
+            }
+            return n;
+        }
+
+        readonly int dev;
+        IntPtr h = IntPtr.Zero;
+        int rate, queued;
+        bool dropping;
+        Queue<IntPtr> pending = new Queue<IntPtr>();
+
+        public MicOut(int device) { dev = device; }
+
+        bool Open(int r)
+        {
+            CloseLater();
+            WAVEFORMATEX f = new WAVEFORMATEX();
+            f.wFormatTag = 1; f.nChannels = 1; f.nSamplesPerSec = (uint)r; f.wBitsPerSample = 16; f.nBlockAlign = 2; f.nAvgBytesPerSec = (uint)(r * 2);
+            IntPtr hh;
+            if (waveOutOpen(out hh, (uint)dev, ref f, IntPtr.Zero, IntPtr.Zero, 0) != 0) return false;
+            h = hh; rate = r; queued = 0; dropping = false;
+            return true;
+        }
+
+        // Gives back the pieces Windows has finished playing.
+        void Reap()
+        {
+            while (pending.Count > 0)
+            {
+                IntPtr b = pending.Peek();
+                if ((Marshal.ReadInt32(b, OffFlags) & 1) == 0) break;
+                waveOutUnprepareHeader(h, b, (uint)HdrSize);
+                queued -= (int)Marshal.ReadIntPtr(b, OffUser);
+                Marshal.FreeHGlobal(b);
+                pending.Dequeue();
+            }
+        }
+
+        bool Push(short[] pcm, int n)
+        {
+            IntPtr b = Marshal.AllocHGlobal(HdrSize + n * 2);
+            Zero(b, (UIntPtr)(uint)(HdrSize + n * 2));
+            IntPtr data = IntPtr.Add(b, HdrSize);
+            Marshal.WriteIntPtr(b, 0, data);
+            Marshal.WriteInt32(b, OffLen, n * 2);
+            Marshal.WriteIntPtr(b, OffUser, (IntPtr)n);
+            if (pcm != null) Marshal.Copy(pcm, 0, data, n);
+            if (waveOutPrepareHeader(h, b, (uint)HdrSize) != 0) { Marshal.FreeHGlobal(b); return false; }
+            if (waveOutWrite(h, b, (uint)HdrSize) != 0) { waveOutUnprepareHeader(h, b, (uint)HdrSize); Marshal.FreeHGlobal(b); return false; }
+            pending.Enqueue(b); queued += n;
+            return true;
+        }
+
+        public bool Play(short[] pcm, int n, int r)
+        {
+            if (h == IntPtr.Zero || r != rate) { if (!Open(r)) return false; }
+            Reap();
+            // Pieces arrive unevenly. With nothing left playing, start with a little silence so the next late piece
+            // doesn't leave a hole. With a lot waiting (the link stalled, then caught up in a burst), skip pieces until
+            // little is waiting again, so the voice doesn't stay that far behind for the rest of the call.
+            if (queued > rate * 3 / 10) dropping = true; else if (queued <= rate / 10) dropping = false;
+            if (dropping) return true;
+            if (pending.Count == 0 && !Push(null, rate * 6 / 100)) return false;
+            return Push(pcm, n);
+        }
+
+        // Closing talks to a sound driver, which is allowed to take its time: not on the session's own thread.
+        public void CloseLater()
+        {
+            IntPtr hh = h; Queue<IntPtr> q = pending;
+            h = IntPtr.Zero; pending = new Queue<IntPtr>(); queued = 0;
+            if (hh == IntPtr.Zero) return;
+            Thread t = new Thread(delegate()
+            {
+                try
+                {
+                    waveOutReset(hh);
+                    foreach (IntPtr b in q) { waveOutUnprepareHeader(hh, b, (uint)HdrSize); Marshal.FreeHGlobal(b); }
+                    waveOutClose(hh);
+                }
+                catch { }
+            });
+            t.IsBackground = true; t.Name = "mic-close";
+            t.Start();
+        }
+    }
+
     // Listens to the PC's default output device while a viewer wants sound, and hands the session small pieces
     // of it: stereo, at most 48000 samples a second, squeezed 4:1 (IMA ADPCM) so it stays light on the connection.
     class SoundTap
@@ -1702,6 +1865,48 @@ namespace RemoteDesktopHost
             wake.Set();
         }
 
+        // ---------------------------------------------------------------- the viewer's microphone
+
+        MicOut mic;
+        string micName = "";
+        readonly short[] micPcm = new short[4800];
+
+        // One piece: version, step index, start value, samples a second, sample count, then 4 bits a sample.
+        void OnMic(byte[] plain)
+        {
+            if (host.Cfg.ViewOnly || plain.Length < 10 || plain[1] != 1) return;
+            int idx = plain[2], pred = (short)((plain[3] << 8) | plain[4]), rate = (plain[5] << 8) | plain[6], n = (plain[7] << 8) | plain[8];
+            if (idx > 88 || rate < 8000 || rate > 48000 || n < 1 || n > micPcm.Length || plain.Length < 9 + (n + 1) / 2) return;
+            if (mic == null)
+            {
+                int id; string name;
+                if (!MicOut.Find(out id, out name)) return;
+                mic = new MicOut(id); micName = name;
+                host.Log("The viewer's microphone is on. Apps on this PC hear it as \"" + name + "\".");
+            }
+            MicOut.Decode(plain, 9, n, pred, idx, micPcm);
+            if (!mic.Play(micPcm, n, rate))
+            {
+                host.Log("Couldn't play the viewer's microphone into \"" + micName + "\".");
+                MicOff(false);
+            }
+        }
+
+        // What the viewer is told: the name of the microphone its voice would come out of, or nothing if it can't.
+        static string MicName(Config cfg)
+        {
+            int id; string name;
+            return !cfg.ViewOnly && MicOut.Find(out id, out name) ? name : "";
+        }
+
+        void MicOff(bool say)
+        {
+            MicOut m = mic; mic = null;
+            if (m == null) return;
+            m.CloseLater();
+            if (say) host.Log("The viewer's microphone is off.");
+        }
+
         // ---------------------------------------------------------------- sound (only while the viewer asks for it)
 
         void SetSound(bool on)
@@ -1814,6 +2019,7 @@ namespace RemoteDesktopHost
                         if (d != null) OnControl(d);
                     }
                     else if (plain[0] == 3) OnChunk(plain);
+                    else if (plain[0] == 6) OnMic(plain);
                     CheckCapture();
                 }
             }
@@ -1822,6 +2028,7 @@ namespace RemoteDesktopHost
             {
                 Abort();
                 SetSound(false);
+                MicOff(true);
                 ReleaseAll();
                 DropTransfers();
                 host.SessionEnded(this);
@@ -1971,6 +2178,7 @@ namespace RemoteDesktopHost
                     break;
                 }
                 case "au": SetSound(Num(m, "on") != 0); break;
+                case "mic": if (Num(m, "on") == 0) MicOff(true); break;
                 case "xs": TransferStart(m); break;
                 case "xe": TransferEnd(Str(m, "id"), false); break;
                 case "xc": TransferEnd(Str(m, "id"), true); break;
@@ -1996,6 +2204,7 @@ namespace RemoteDesktopHost
               .Append(",\"blocked\":").Append(blocked ? "true" : "false")
               .Append(",\"q\":\"").Append(quality).Append("\"")
               .Append(",\"snd\":true")
+              .Append(",\"mic\":").Append(HostApp.J(MicName(cfg)))
               .Append(",\"vid\":true,\"vmode\":\"").Append(vidMode).Append("\"")
               .Append(",\"name\":").Append(HostApp.J(cfg.Name.Length > 0 ? cfg.Name : cfg.HostId))
               .Append("}}");

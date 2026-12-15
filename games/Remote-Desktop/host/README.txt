@@ -39,6 +39,18 @@ sent to the PC, where most games open their menu). Click the picture to take
 hold of the mouse again. Press "Game" once more to turn it off for ordinary
 desktop use. The "Keys" button has F5, F11 and other keys a device may lack.
 
+USING YOUR MICROPHONE ON THE PC
+-------------------------------
+The microphone button in the toolbar sends the microphone of the device you
+are on to the PC. The browser asks for permission the first time. On the PC
+your voice arrives as the microphone "CABLE Output (VB-Audio Virtual Cable)":
+choose that as the microphone in the app or game you talk in (or make it the
+default recording device in Windows' sound settings).
+The button only appears when the PC has a virtual sound cable installed -
+VB-CABLE (free, from vb-audio.com), Virtual Audio Cable or VoiceMeeter - and
+"View only" is off. Windows gives a program no other way to act as a
+microphone. A camera is not sent.
+
 IF IT WON'T CONNECT FROM SOME NETWORK
 -------------------------------------
 The connection is ordinary secure web traffic (https), which gets through most

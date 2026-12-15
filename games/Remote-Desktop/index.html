@@ -66,6 +66,7 @@
   #bar.min > *:not(#bar-toggle) { display: none; }
   #bar .tb { border: 0; background: transparent; border-radius: 8px; padding: 7px 9px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
   #bar .tb:hover, #bar .tb.on { background: #243149; }
+  #bar #b-mic.on { color: #ff8f8f; }
   #bar .tb svg { width: 17px; height: 17px; flex: none; }
   #b-sound .cut, #b-sound.muted .wav { display: none; }
   #b-sound.muted .cut { display: inline; }
@@ -179,6 +180,7 @@
     <button class="tb" id="b-paste" title="Paste (Ctrl+V): choose what is copied on this device or on the PC"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="5" width="12" height="16" rx="2"/><path d="M9.5 5V3.5h5V5M9.5 11h5M9.5 15h5"/></svg>Paste</button>
     <button class="tb" id="b-file" title="Send files from this device to the PC's desktop (or drag them onto the screen)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15.5V4M7.5 8.5L12 4l4.5 4.5M5 15.5V19a1 1 0 001 1h12a1 1 0 001-1v-3.5"/></svg>Send file</button>
     <button class="tb hidden" id="b-sound" title="Sound from the PC"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="wav" d="M15.5 9.5a3.5 3.5 0 010 5M18 7a7 7 0 010 10"/><path class="cut" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
+    <button class="tb hidden" id="b-mic" title="Use this device's microphone on the PC"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3z"/><path d="M5.5 11.5a6.5 6.5 0 0013 0M12 18v3"/></svg></button>
     <button class="tb hidden" id="b-game" title="Game mouse: keeps the mouse inside the picture and sends its movement the way games expect, so the camera turns properly. Esc lets go."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg>Game</button>
     <button class="tb" id="b-more" title="Quality and other settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
     <button class="tb" id="b-full" title="Full screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
@@ -955,6 +957,7 @@ function vRenderInfo() {
   const canGame = !!info.rel && !info.viewOnly;
   show($('b-game'), canGame);
   if (!canGame && gameOn) gameSet(false);
+  micRender();
   const msg = $('stage-msg');
   msg.textContent = info.blocked
     ? 'The PC is showing its lock screen or an administrator prompt. Windows doesn\'t let those be seen or controlled from here.'
@@ -1036,6 +1039,118 @@ function queueFlush() {
   setTimeout(flushNow, wait);
 }
 function flushMoveNow() { if (pendMove) { vSend({ t: 'm', x: pendMove.x, y: pendMove.y }); pendMove = null; } flushRel(); }
+
+/* ---------- this device's microphone, heard on the PC ----------
+   The microphone is captured here, turned into small pieces (one channel, about 24000 samples a second, squeezed
+   4:1 like the PC's own sound) and sent up the same protected connection. The PC plays them into a virtual sound
+   cable, and apps there use the cable's other end as their microphone. */
+const M = { on: false, busy: false, stream: null, ctx: null, src: null, node: null, rate: 0, pred: 0, idx: 0 };
+const MIC_PIECE = 480;
+const MIC_WORKLET = `
+class RdMic extends AudioWorkletProcessor {
+  constructor() { super(); this.half = sampleRate >= 44100; this.buf = new Float32Array(${MIC_PIECE}); this.n = 0; }
+  put(v) { this.buf[this.n++] = v; if (this.n === this.buf.length) { this.port.postMessage(this.buf); this.buf = new Float32Array(${MIC_PIECE}); this.n = 0; } }
+  process(inputs) {
+    const ch = inputs[0] && inputs[0][0];
+    if (!ch) return true;
+    if (this.half) for (let i = 0; i + 1 < ch.length; i += 2) this.put((ch[i] + ch[i + 1]) / 2);
+    else for (let i = 0; i < ch.length; i++) this.put(ch[i]);
+    return true;
+  }
+}
+registerProcessor('rd-mic', RdMic);`;
+const micCan = () => !!(V.info && V.info.mic && !V.info.viewOnly && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+function micRender() {
+  const b = $('b-mic'), can = micCan();
+  show(b, can);
+  b.classList.toggle('on', M.on);
+  b.title = M.on ? 'Your microphone is being sent to the PC. Click to stop.'
+    : 'Use this device\'s microphone on the PC. Apps there hear it as "' + ((V.info && V.info.mic) || '') + '".';
+  if (!can && M.on) micStop(false);
+}
+// One piece of sound (numbers from -1 to 1) to the PC.
+function micSend(f, rate) {
+  if (!M.on) return;
+  if (!sessionOn()) return micStop(false);
+  const L = V.link;
+  if (!L || !L.authed || L.txPending > 25) return;          // the connection is behind: skip this piece instead of piling up delay
+  const n = f.length, out = new Uint8Array(8 + ((n + 1) >> 1));
+  let pred = M.pred, idx = M.idx;
+  out[0] = 1; out[1] = idx; out[2] = (pred >> 8) & 255; out[3] = pred & 255;
+  out[4] = rate >> 8; out[5] = rate & 255; out[6] = n >> 8; out[7] = n & 255;
+  for (let i = 0; i < n; i++) {
+    let s = Math.round(f[i] * 32767); s = s > 32767 ? 32767 : s < -32768 ? -32768 : s;
+    let d = s - pred, c = 0, step = AU_STEP[idx], v = step >> 3;
+    if (d < 0) { c = 8; d = -d; }
+    if (d >= step) { c |= 4; d -= step; v += step; }
+    if (d >= (step >> 1)) { c |= 2; d -= step >> 1; v += step >> 1; }
+    if (d >= (step >> 2)) { c |= 1; v += step >> 2; }
+    pred += c & 8 ? -v : v; pred = pred > 32767 ? 32767 : pred < -32768 ? -32768 : pred;
+    idx += AU_IDX[c & 7]; idx = idx < 0 ? 0 : idx > 88 ? 88 : idx;
+    out[8 + (i >> 1)] |= c << ((i & 1) * 4);
+  }
+  M.pred = pred; M.idx = idx;
+  linkSend(L, 6, out);
+}
+async function micStart() {
+  if (M.on || M.busy) return;
+  M.busy = true;
+  let stream = null, ctx = null;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }, video: false });
+    if (!sessionOn() || !micCan()) throw Object.assign(new Error('gone'), { name: 'AbortError' });
+    const C = window.AudioContext || window.webkitAudioContext;
+    ctx = new C({ latencyHint: 'interactive' });
+    const half = ctx.sampleRate >= 44100, rate = Math.round(half ? ctx.sampleRate / 2 : ctx.sampleRate);
+    if (rate < 8000 || rate > 48000) throw Object.assign(new Error('rate'), { name: 'NotSupportedError' });
+    const src = ctx.createMediaStreamSource(stream);
+    const quiet = ctx.createGain(); quiet.gain.value = 0; quiet.connect(ctx.destination);   // keeps the chain running without playing your own voice back
+    let node = null;
+    if (ctx.audioWorklet && window.AudioWorkletNode) {
+      try {
+        const url = URL.createObjectURL(new Blob([MIC_WORKLET], { type: 'application/javascript' }));
+        try { await ctx.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
+        node = new AudioWorkletNode(ctx, 'rd-mic', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });
+        node.port.onmessage = e => micSend(e.data, rate);
+      } catch (e) { node = null; }
+    }
+    if (!node) {
+      // Older browsers: the same thing on the page's own thread.
+      node = ctx.createScriptProcessor(1024, 1, 1);
+      let buf = new Float32Array(MIC_PIECE), k = 0;
+      const put = v => { buf[k++] = v; if (k === buf.length) { micSend(buf, rate); buf = new Float32Array(MIC_PIECE); k = 0; } };
+      node.onaudioprocess = e => {
+        const ch = e.inputBuffer.getChannelData(0);
+        if (half) for (let i = 0; i + 1 < ch.length; i += 2) put((ch[i] + ch[i + 1]) / 2);
+        else for (let i = 0; i < ch.length; i++) put(ch[i]);
+      };
+    }
+    src.connect(node); node.connect(quiet);
+    const track = stream.getAudioTracks()[0];
+    if (track) track.onended = () => micStop(true);
+    Object.assign(M, { on: true, stream, ctx, src, node, rate, pred: 0, idx: 0 });
+    if (ctx.state === 'suspended') ctx.resume().catch(() => { /* starts with the next click */ });   // not waited for: it may not answer until a click
+    toast('Microphone on. On the PC, choose "' + V.info.mic + '" as the microphone in the app you talk in.', 7000);
+  } catch (e) {
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    if (ctx) { try { ctx.close(); } catch (err) { /* already closed */ } }
+    const why = e && e.name;
+    if (why !== 'AbortError') toast(why === 'NotAllowedError' || why === 'SecurityError' ? 'The browser didn\'t allow the microphone. Allow it for this site (the padlock by the address), then try again.'
+      : why === 'NotFoundError' ? 'No microphone was found on this device.'
+      : 'The microphone couldn\'t be started here.', 6000);
+  } finally { M.busy = false; micRender(); }
+}
+function micStop(tell) {
+  if (!M.on) return;
+  M.on = false;
+  try { if (M.node) { if (M.node.port) M.node.port.onmessage = null; M.node.onaudioprocess = null; M.node.disconnect(); } } catch (e) { /* already gone */ }
+  try { if (M.src) M.src.disconnect(); } catch (e) { /* already gone */ }
+  if (M.stream) M.stream.getTracks().forEach(t => { t.onended = null; t.stop(); });
+  if (M.ctx) { try { M.ctx.close(); } catch (e) { /* already closed */ } }
+  M.stream = M.ctx = M.src = M.node = null;
+  if (tell) vSend({ t: 'mic', on: 0 });
+  micRender();
+}
 
 /* ---------- game mouse ----------
    Normally the PC is told where the pointer is. A game that turns its camera with the mouse reads how far the
@@ -1473,6 +1588,7 @@ function vInitInput() {
     if (open) { show(el, true); $(btn).classList.add('on'); }
   };
   $('b-keys').addEventListener('click', () => togglePop('pop-keys', 'b-keys'));
+  $('b-mic').addEventListener('click', () => { vClosePops(); stage.focus(); if (M.on) micStop(true); else micStart(); });
   $('b-game').addEventListener('click', () => { vClosePops(); stage.focus(); gameSet(!gameOn); });
   $('b-more').addEventListener('click', () => togglePop('pop-more', 'b-more'));
   $('b-sound').addEventListener('click', () => { auToggle(); stage.focus(); });
