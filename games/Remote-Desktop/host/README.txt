@@ -134,6 +134,11 @@ GOOD TO KNOW
   uses as much as the connection carries and backs off when it struggles.
   With video off, only "Low" and "Lowest" send a half-size (softer) picture.
 * Some full-screen games and protected video show as a black picture.
+* Closing the host window stops everything, the tunnel too. If the host
+  ends any other way (it crashes, or its process is ended), the tunnel
+  program (cloudflared) is left running, and the host carries on with it the
+  next time it starts. That keeps the PC's address the same, so devices can
+  reconnect straight away instead of waiting for a new address.
 * Settings are kept in %LOCALAPPDATA%\RemoteDesktopHost, together with the
   tunnel program.
 

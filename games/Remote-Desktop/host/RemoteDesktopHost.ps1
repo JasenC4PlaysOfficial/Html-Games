@@ -8,7 +8,8 @@
     * sends the sound the PC is playing along with it
     * turns the viewer's mouse / keyboard messages into real input (SendInput)
     * runs Cloudflare's tunnel program (cloudflared) so the PC can be reached from other networks as
-      ordinary https traffic, without opening any port on your router
+      ordinary https traffic, without opening any port on your router. The tunnel is left running if
+      the host is ended without being closed, so a restarted host keeps the same address
     * keeps the PC awake while it is running
 
   It listens on 127.0.0.1 only:
@@ -2853,106 +2854,212 @@ namespace RemoteDesktopHost
     }
 
     // Runs Cloudflare's tunnel program, which gives this PC an https address that works from other networks.
+    // The tunnel program is started on its own, tied to nothing, and a note about it is kept beside the settings.
+    // A host that starts while it is still running carries on with it, so restarting the host keeps the same
+    // address instead of asking Cloudflare for a new one. Stopping the host on purpose (closing its window,
+    // Ctrl+C) stops the tunnel too.
     class Tunnel
     {
-        [StructLayout(LayoutKind.Sequential)]
-        struct BASIC_LIMITS
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct STARTUPINFO
         {
-            public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
-            public uint LimitFlags;
-            public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
-            public uint ActiveProcessLimit;
-            public UIntPtr Affinity;
-            public uint PriorityClass, SchedulingClass;
+            public int cb;
+            public string lpReserved, lpDesktop, lpTitle;
+            public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+            public short wShowWindow, cbReserved2;
+            public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
         }
-        [StructLayout(LayoutKind.Sequential)] struct IO_COUNTERS { public ulong A, B, C, D, E, F; }
         [StructLayout(LayoutKind.Sequential)]
-        struct EXTENDED_LIMITS
-        {
-            public BASIC_LIMITS Basic;
-            public IO_COUNTERS Io;
-            public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
-        }
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr attrs, string name);
-        [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int infoClass, IntPtr info, uint len);
-        [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+        struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+        delegate bool CtrlHandler(uint type);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool CreateProcess(string app, StringBuilder cmd, IntPtr procAttrs, IntPtr threadAttrs, bool inherit, uint flags, IntPtr env, string dir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+        [DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(CtrlHandler handler, bool add);
 
         static readonly Regex UrlRe = new Regex(@"https://([a-z0-9][a-z0-9-]*)\.trycloudflare\.com", RegexOptions.IgnoreCase);
+        static readonly Regex WholeUrlRe = new Regex(@"^https://[a-z0-9][a-z0-9-]*\.trycloudflare\.com$");
+        static readonly Regex MessageRe = new Regex(@"""message"":""((?:[^""\\]|\\.)*)""");
+        static CtrlHandler closeHook;   // kept here so it is never tidied away while Windows may still call it
         readonly HostApp host;
-        readonly string exe;
+        readonly string exe, dir, notePath, logPath;
         readonly int port;
         readonly AutoResetEvent nap = new AutoResetEvent(false);
-        IntPtr job = IntPtr.Zero;
         Process proc;
+        long procStarted;
         volatile bool stop;
         public volatile string Url = "", State = "starting", Last = "";
 
-        public Tunnel(HostApp host, string exe, int port) { this.host = host; this.exe = exe; this.port = port; }
+        public Tunnel(HostApp host, string exe, int port, string dir)
+        {
+            this.host = host; this.exe = exe; this.port = port; this.dir = dir;
+            notePath = Path.Combine(dir, "tunnel.json");
+            logPath = Path.Combine(dir, "tunnel.log");
+        }
 
         public void Start()
         {
-            // Tie the tunnel program to this one: if the host stops for any reason, Windows closes the tunnel too.
+            // Closing the host's window, signing out and shutting down all count as stopping on purpose.
             try
             {
-                job = CreateJobObject(IntPtr.Zero, null);
-                EXTENDED_LIMITS lim = new EXTENDED_LIMITS();
-                lim.Basic.LimitFlags = 0x2000;
-                int size = Marshal.SizeOf(typeof(EXTENDED_LIMITS));
-                IntPtr mem = Marshal.AllocHGlobal(size);
-                try { Marshal.StructureToPtr(lim, mem, false); SetInformationJobObject(job, 9, mem, (uint)size); }
-                finally { Marshal.FreeHGlobal(mem); }
+                closeHook = delegate(uint type) { if (type == 2 || type == 5 || type == 6) { try { Stop(); } catch { } } return false; };
+                SetConsoleCtrlHandler(closeHook, true);
             }
-            catch { job = IntPtr.Zero; }
+            catch { }
             Thread t = new Thread(Run);
             t.IsBackground = true; t.Name = "tunnel";
             t.Start();
         }
 
+        // Stopping on purpose. A host that is simply ended (a crash, or being restarted) never gets here, and
+        // that is what leaves the tunnel running for the next one.
         public void Stop()
         {
             stop = true; nap.Set();
-            try { if (proc != null && !proc.HasExited) proc.Kill(); } catch { }
+            Process p = proc;
+            try { if (p != null && !p.HasExited) p.Kill(); } catch { }
+            try { File.Delete(notePath); } catch { }
+        }
+
+        // The note a later host reads to find this tunnel: which program it is, and the address it was given.
+        void Save(string url)
+        {
+            Process p = proc;
+            if (p == null) return;
+            try { File.WriteAllText(notePath, "{\"pid\":" + p.Id + ",\"started\":\"" + procStarted + "\",\"port\":" + port + ",\"url\":" + HostApp.J(url) + "}"); }
+            catch { }
         }
 
         void OnLine(string line)
         {
             if (string.IsNullOrEmpty(line)) return;
-            Last = line.Length > 200 ? line.Substring(0, 200) : line;
+            Match msg = MessageRe.Match(line);
+            string text = msg.Success ? msg.Groups[1].Value : line;
+            Last = text.Length > 200 ? text.Substring(0, 200) : text;
             Match m = UrlRe.Match(line);
             if (!m.Success || m.Groups[1].Value.ToLowerInvariant() == "api") return;
             string url = m.Value.ToLowerInvariant();
             if (url == Url) return;
             Url = url; State = "online";
+            Save(url);
             host.Log("Reachable from other networks at " + url);
+        }
+
+        // A tunnel left running by the host before this one, if it is still there and still ours.
+        Process Adopt()
+        {
+            try
+            {
+                if (!File.Exists(notePath)) return null;
+                Dictionary<string, object> m = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(notePath));
+                long started = Convert.ToInt64(Convert.ToString(m["started"]), CultureInfo.InvariantCulture);
+                string url = Convert.ToString(m["url"]);
+                Process p = Process.GetProcessById(Convert.ToInt32(m["pid"]));
+                // Windows hands the same number to another program once the first has gone, so make sure of it.
+                if (p.HasExited || p.StartTime.ToUniversalTime().Ticks != started
+                    || !string.Equals(p.ProcessName, Path.GetFileNameWithoutExtension(exe), StringComparison.OrdinalIgnoreCase)) return null;
+                if (Convert.ToInt32(m["port"]) != port || !WholeUrlRe.IsMatch(url))
+                {
+                    // Ours, but no use: it never got an address, or it leads to another door.
+                    try { p.Kill(); } catch { }
+                    return null;
+                }
+                proc = p; procStarted = started;
+                Url = url; State = "online";
+                host.Log("The tunnel was still running, so the address is the same: " + url);
+                return p;
+            }
+            catch { return null; }
+        }
+
+        Process Launch()
+        {
+            try { File.Delete(logPath); } catch { }
+            StringBuilder cmd = new StringBuilder();
+            cmd.Append('"').Append(exe).Append("\" tunnel --no-autoupdate --logfile \"").Append(logPath)
+               .Append("\" --url http://127.0.0.1:").Append(port).Append(" --http-host-header 127.0.0.1:").Append(port);
+            STARTUPINFO si = new STARTUPINFO();
+            si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+            PROCESS_INFORMATION pi;
+            // No window, none of this program's open files or connections, and outside any group this program
+            // is in: nothing that ends this program ends the tunnel with it.
+            const uint NoWindow = 0x08000000, OutsideJob = 0x01000000;
+            if (!CreateProcess(exe, cmd, IntPtr.Zero, IntPtr.Zero, false, NoWindow | OutsideJob, IntPtr.Zero, dir, ref si, out pi)
+                && !CreateProcess(exe, cmd, IntPtr.Zero, IntPtr.Zero, false, NoWindow, IntPtr.Zero, dir, ref si, out pi))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            try
+            {
+                Process p = Process.GetProcessById(pi.dwProcessId);
+                procStarted = p.StartTime.ToUniversalTime().Ticks;
+                return p;
+            }
+            finally { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
+        }
+
+        // Waits for the tunnel program to end, reading what it adds to its log in the meantime.
+        void Follow(Process p, bool fromEnd)
+        {
+            long pos = 0;
+            if (fromEnd) { try { pos = new FileInfo(logPath).Length; } catch { pos = 0; } }
+            StringBuilder line = new StringBuilder();
+            byte[] buf = new byte[8192];
+            for (;;)
+            {
+                bool ended = p.WaitForExit(500);
+                try
+                {
+                    if (File.Exists(logPath))
+                    {
+                        using (FileStream f = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                        {
+                            if (f.Length < pos) pos = 0;
+                            f.Position = pos;
+                            int n;
+                            while ((n = f.Read(buf, 0, buf.Length)) > 0)
+                            {
+                                pos += n;
+                                for (int i = 0; i < n; i++)
+                                {
+                                    char c = (char)buf[i];
+                                    if (c == '\n') { OnLine(line.ToString()); line.Length = 0; }
+                                    else if (c != '\r' && line.Length < 4000) line.Append(c);
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { }
+                if (ended || stop) return;
+            }
         }
 
         void Run()
         {
             int wait = 5000;
+            bool first = true;
             while (!stop)
             {
                 State = "starting"; Url = "";
                 DateTime began = DateTime.UtcNow;
                 try
                 {
-                    ProcessStartInfo psi = new ProcessStartInfo();
-                    psi.FileName = exe;
-                    psi.Arguments = "tunnel --no-autoupdate --url http://127.0.0.1:" + port + " --http-host-header 127.0.0.1:" + port;
-                    psi.UseShellExecute = false; psi.CreateNoWindow = true;
-                    psi.RedirectStandardError = true; psi.RedirectStandardOutput = true;
-                    Process p = new Process();
-                    p.StartInfo = psi;
-                    DataReceivedEventHandler onLine = delegate(object o, DataReceivedEventArgs e) { try { OnLine(e.Data); } catch { } };
-                    p.ErrorDataReceived += onLine; p.OutputDataReceived += onLine;
-                    p.Start();
-                    proc = p;
-                    try { if (job != IntPtr.Zero) AssignProcessToJobObject(job, p.Handle); } catch { }
-                    p.BeginErrorReadLine(); p.BeginOutputReadLine();
-                    p.WaitForExit();
+                    Process p = first ? Adopt() : null;
+                    bool kept = p != null;
+                    first = false;
+                    if (!kept)
+                    {
+                        Last = "";
+                        p = Launch();
+                        proc = p;
+                        Save("");
+                    }
+                    if (stop) { try { p.Kill(); } catch { } break; }
+                    Follow(p, kept);
                 }
                 catch (Exception ex) { Last = ex.Message; }
                 if (stop) break;
                 Url = ""; State = "error";
+                try { File.Delete(notePath); } catch { }
                 if ((DateTime.UtcNow - began).TotalSeconds > 120) wait = 5000;
                 host.Log("The tunnel stopped (" + (Last.Length > 0 ? Last : "no reason given") + "). Starting it again in " + (wait / 1000) + " seconds.");
                 nap.WaitOne(wait);
@@ -3277,7 +3384,7 @@ namespace RemoteDesktopHost
             pub.Start();
             Thread a = new Thread(AdminLoop); a.IsBackground = true; a.Name = "admin"; a.Start();
             Thread p = new Thread(PublicLoop); p.IsBackground = true; p.Name = "public"; p.Start();
-            if (tunnelExe.Length > 0) { tunnel = new Tunnel(this, tunnelExe, PublicPort); tunnel.Start(); }
+            if (tunnelExe.Length > 0) { tunnel = new Tunnel(this, tunnelExe, PublicPort, configDir); tunnel.Start(); }
             string tok = "";
             try
             {
