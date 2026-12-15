@@ -30,6 +30,15 @@ Open the Remote Desktop game from anywhere, type the Host ID and password, and
 press Connect. With more than one monitor, a "Screen 1 / Screen 2" box appears
 in the toolbar - pick any monitor there. Nobody has to touch the PC.
 
+PLAYING A GAME
+--------------
+In a game that turns the camera with the mouse, press "Game" in the toolbar
+first. The mouse then stays inside the picture and the camera turns normally;
+without it the view jumps and spins. Esc lets go of the mouse (and is also
+sent to the PC, where most games open their menu). Click the picture to take
+hold of the mouse again. Press "Game" once more to turn it off for ordinary
+desktop use. The "Keys" button has F5, F11 and other keys a device may lack.
+
 IF IT WON'T CONNECT FROM SOME NETWORK
 -------------------------------------
 The connection is ordinary secure web traffic (https), which gets through most

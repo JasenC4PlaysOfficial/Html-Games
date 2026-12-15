@@ -212,6 +212,14 @@ namespace RemoteDesktopHost
             Send(new INPUT[] { MouseInput(nx, ny, 0, MOUSE_MOVE | MOUSE_ABSOLUTE | MOUSE_VIRTUALDESK) });
         }
 
+        // A move by so many mouse counts instead of to a place on the screen. Games that turn the camera read
+        // these steps; sent a place instead, they see one huge jump every time and the view spins.
+        public static void MoveBy(int dx, int dy)
+        {
+            dx = Math.Max(-4000, Math.Min(4000, dx)); dy = Math.Max(-4000, Math.Min(4000, dy));
+            if (dx != 0 || dy != 0) Send(new INPUT[] { MouseInput(dx, dy, 0, MOUSE_MOVE) });
+        }
+
         public static void Button(int btn, bool down)
         {
             if (btn < 0 || btn > 4) return;
@@ -1861,6 +1869,9 @@ namespace RemoteDesktopHost
                 case "m":
                     if (can && Has(m, "x") && Has(m, "y")) { Native.MoveTo(Num(m, "x"), Num(m, "y"), screen); Touched(); }
                     break;
+                case "mr":
+                    if (can) { Native.MoveBy(Int(m, "dx"), Int(m, "dy")); Touched(); }
+                    break;
                 case "b":
                 {
                     int b = Int(m, "b"); bool down = Num(m, "d") != 0;
@@ -1981,7 +1992,7 @@ namespace RemoteDesktopHost
             }
             Config cfg = host.Cfg;
             sb.Append("],\"scr\":").Append(screen)
-              .Append(",\"viewOnly\":").Append(cfg.ViewOnly ? "true" : "false")
+              .Append(",\"viewOnly\":").Append(cfg.ViewOnly ? "true" : "false").Append(",\"rel\":true")
               .Append(",\"blocked\":").Append(blocked ? "true" : "false")
               .Append(",\"q\":\"").Append(quality).Append("\"")
               .Append(",\"snd\":true")

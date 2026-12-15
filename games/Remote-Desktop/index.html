@@ -179,6 +179,7 @@
     <button class="tb" id="b-paste" title="Paste (Ctrl+V): choose what is copied on this device or on the PC"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="5" width="12" height="16" rx="2"/><path d="M9.5 5V3.5h5V5M9.5 11h5M9.5 15h5"/></svg>Paste</button>
     <button class="tb" id="b-file" title="Send files from this device to the PC's desktop (or drag them onto the screen)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15.5V4M7.5 8.5L12 4l4.5 4.5M5 15.5V19a1 1 0 001 1h12a1 1 0 001-1v-3.5"/></svg>Send file</button>
     <button class="tb hidden" id="b-sound" title="Sound from the PC"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="wav" d="M15.5 9.5a3.5 3.5 0 010 5M18 7a7 7 0 010 10"/><path class="cut" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
+    <button class="tb hidden" id="b-game" title="Game mouse: keeps the mouse inside the picture and sends its movement the way games expect, so the camera turns properly. Esc lets go."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg>Game</button>
     <button class="tb" id="b-more" title="Quality and other settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
     <button class="tb" id="b-full" title="Full screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     <button class="tb" id="b-quit" title="Disconnect" style="color:var(--bad)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -951,6 +952,9 @@ function vRenderInfo() {
   vidRender();
   const badge = $('s-badge');
   badge.textContent = info.viewOnly ? 'View only' : ''; show(badge, !!info.viewOnly);
+  const canGame = !!info.rel && !info.viewOnly;
+  show($('b-game'), canGame);
+  if (!canGame && gameOn) gameSet(false);
   const msg = $('stage-msg');
   msg.textContent = info.blocked
     ? 'The PC is showing its lock screen or an administrator prompt. Windows doesn\'t let those be seen or controlled from here.'
@@ -990,6 +994,7 @@ const EXT = new Set(['ControlRight', 'AltRight', 'Insert', 'Delete', 'Home', 'En
   'NumLock', 'PrintScreen', 'NumpadDivide', 'NumpadEnter', 'MetaLeft', 'MetaRight', 'OSLeft', 'OSRight', 'ContextMenu']);
 const COMBOS = [
   ['Esc', ['Escape']], ['Tab', ['Tab']], ['Windows key', ['MetaLeft']],
+  ['F5', ['F5']], ['F11', ['F11']], ['Enter', ['Enter']],
   ['Alt+Tab', ['AltLeft', 'Tab']], ['Alt+F4', ['AltLeft', 'F4']], ['Task Manager', ['ControlLeft', 'ShiftLeft', 'Escape']],
   ['Show desktop', ['MetaLeft', 'KeyD']], ['File Explorer', ['MetaLeft', 'KeyE']], ['Run…', ['MetaLeft', 'KeyR']],
   ['Copy', ['ControlLeft', 'KeyC']], ['Paste', ['ControlLeft', 'KeyV']], ['Undo', ['ControlLeft', 'KeyZ']],
@@ -1018,6 +1023,7 @@ let pendMove = null, wheelX = 0, wheelY = 0, flushQueued = false, lastFlush = 0;
 function flushNow() {
   flushQueued = false; lastFlush = performance.now();
   if (pendMove) { vSend({ t: 'm', x: pendMove.x, y: pendMove.y }); pendMove = null; }
+  flushRel();
   const dx = Math.trunc(wheelX), dy = Math.trunc(wheelY);
   if (dx || dy) { wheelX -= dx; wheelY -= dy; vSend({ t: 'w', dx, dy }); }
 }
@@ -1029,7 +1035,42 @@ function queueFlush() {
   flushQueued = true;
   setTimeout(flushNow, wait);
 }
-function flushMoveNow() { if (pendMove) { vSend({ t: 'm', x: pendMove.x, y: pendMove.y }); pendMove = null; } }
+function flushMoveNow() { if (pendMove) { vSend({ t: 'm', x: pendMove.x, y: pendMove.y }); pendMove = null; } flushRel(); }
+
+/* ---------- game mouse ----------
+   Normally the PC is told where the pointer is. A game that turns its camera with the mouse reads how far the
+   mouse moved instead and keeps putting the pointer back in the middle, so every position looks like a huge
+   jump and the view spins. With game mouse on, the browser keeps the mouse inside the picture (pointer lock)
+   and the PC is sent the steps the mouse took. */
+let gameOn = false, relX = 0, relY = 0, gameSelf = false, gameEsc = 0;
+const gameBtns = new Set();
+const gameLocked = () => document.pointerLockElement === $('stage');
+function flushRel() {
+  const dx = Math.trunc(relX), dy = Math.trunc(relY);
+  if (dx || dy) { relX -= dx; relY -= dy; vSend({ t: 'mr', dx, dy }); }
+}
+function gameGrab() {
+  const stage = $('stage');
+  const plain = () => { try { const q = stage.requestPointerLock(); if (q && q.catch) q.catch(() => {}); } catch (e) { /* reported by pointerlockerror */ } };
+  // Unadjusted movement leaves out this device's pointer acceleration; not every browser offers it.
+  try { const p = stage.requestPointerLock({ unadjustedMovement: true }); if (p && p.catch) p.catch(plain); } catch (e) { plain(); }
+}
+function gameLetGo() { if (gameLocked()) { gameSelf = true; document.exitPointerLock(); } }
+function gameSet(on) {
+  gameOn = !!on;
+  $('b-game').classList.toggle('on', gameOn);
+  if (gameOn) { pendMove = null; gameGrab(); } else gameLetGo();
+}
+function gameLockChanged() {
+  if (gameLocked()) { relX = relY = 0; toast('Game mouse on — Esc lets go of the mouse'); return; }
+  gameBtns.forEach(b => vSend({ t: 'b', b, d: 0 })); gameBtns.clear();
+  relX = relY = 0;
+  if (gameSelf || !gameOn) { gameSelf = false; return; }
+  if (!sessionOn() || !document.hasFocus()) return;
+  // The browser kept the Esc that let go of the mouse, so the game never saw it: pass it on.
+  setTimeout(() => { if (sessionOn() && performance.now() - gameEsc > 500) sendCombo(['Escape']); }, 120);
+  toast('Mouse let go, and Esc sent to the PC. Click the picture to grab it again.', 4000);
+}
 
 /* ---------- sending things to the PC: clipboard contents and files ---------- */
 // Everything goes over the same encrypted connection as the mouse and keyboard, cut into pieces.
@@ -1252,11 +1293,27 @@ function vInitInput() {
   stage.addEventListener('pointermove', e => {
     if (e.pointerType === 'touch' || !sessionOn()) return;
     if (V.touch) { V.touch = false; vRenderCursor(); }
+    if (gameOn) return;        // game mouse: movement goes out as steps, and only while the mouse is held
     pendMove = normPos(e.clientX, e.clientY); queueFlush();
+  });
+  document.addEventListener('mousemove', e => {
+    if (!gameLocked()) return;
+    if (!sessionOn()) return gameLetGo();
+    relX += e.movementX || 0; relY += e.movementY || 0; queueFlush();
+  });
+  document.addEventListener('pointerlockchange', gameLockChanged);
+  document.addEventListener('pointerlockerror', () => {
+    if (!gameOn) return;
+    gameSet(false); toast('This browser won\'t hold the mouse here. Try full screen, or open the game in its own tab.', 5000);
   });
   stage.addEventListener('pointerdown', e => {
     if (e.pointerType === 'touch' || !sessionOn()) return;
     e.preventDefault(); vClosePops(); stage.focus();
+    if (gameOn) {
+      if (!gameLocked()) return gameGrab();      // this click only takes hold of the mouse again
+      flushRel(); gameBtns.add(e.button); vSend({ t: 'b', b: e.button, d: 1 });
+      return;
+    }
     try { stage.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
     pendMove = null;
     const p = normPos(e.clientX, e.clientY);
@@ -1265,6 +1322,7 @@ function vInitInput() {
   stage.addEventListener('pointerup', e => {
     if (e.pointerType === 'touch' || !sessionOn()) return;
     e.preventDefault(); flushMoveNow();
+    if (gameOn) { if (gameBtns.delete(e.button)) vSend({ t: 'b', b: e.button, d: 0 }); return; }
     const p = normPos(e.clientX, e.clientY);
     vSend({ t: 'b', b: e.button, d: 0, x: p.x, y: p.y });
   });
@@ -1361,6 +1419,7 @@ function vInitInput() {
     }
     e.preventDefault(); e.stopPropagation();
     if (P.eat === e.code) P.eat = '';
+    if (e.code === 'Escape') gameEsc = performance.now();
     sendKey(e.code, true);
   }, true);
   window.addEventListener('keyup', e => {
@@ -1414,6 +1473,7 @@ function vInitInput() {
     if (open) { show(el, true); $(btn).classList.add('on'); }
   };
   $('b-keys').addEventListener('click', () => togglePop('pop-keys', 'b-keys'));
+  $('b-game').addEventListener('click', () => { vClosePops(); stage.focus(); gameSet(!gameOn); });
   $('b-more').addEventListener('click', () => togglePop('pop-more', 'b-more'));
   $('b-sound').addEventListener('click', () => { auToggle(); stage.focus(); });
   $('s-vol').addEventListener('input', e => auVolume(Number(e.target.value) / 100));
