@@ -51,6 +51,23 @@ VB-CABLE (free, from vb-audio.com), Virtual Audio Cable or VoiceMeeter - and
 "View only" is off. Windows gives a program no other way to act as a
 microphone. A camera is not sent.
 
+ADMINISTRATOR PROMPTS
+---------------------
+When a program asks "Do you want to allow this app to make changes to your
+device?", Windows normally dims the screen and puts the question on a
+separate, protected screen. Nothing else on the PC can be used until it is
+answered, and the host can't copy that screen, so the picture stops.
+Show-Admin-Prompts.bat makes Windows show these questions as a normal window
+instead. Then you can see them from here, and the rest of the PC stays usable
+while one waits. Run it once, AT THE PC: it asks Windows for permission, and
+that question still comes up on the protected screen.
+The answer still has to be given at the PC. Windows lets no ordinary program
+press Yes or No on these questions, not even one running as administrator.
+The game tells you when one is waiting.
+The protected screen guards against a harmful program that is already on the
+PC faking or interfering with the question. Undo-Show-Admin-Prompts.bat puts
+it back.
+
 IF IT WON'T CONNECT FROM SOME NETWORK
 -------------------------------------
 The connection is ordinary secure web traffic (https), which gets through most
@@ -90,6 +107,10 @@ Add-To-Startup.bat         Makes the host start every time you sign in to
                            Windows, so it survives a restart. Run
                            Start-Host.bat once first.
 Remove-From-Startup.bat    Undoes that.
+Show-Admin-Prompts.bat     Shows administrator prompts as a normal window, so
+                           you can see them from here. Run it at the PC.
+Undo-Show-Admin-Prompts.bat
+                           Undoes that.
 RemoteDesktopHost.ps1      The host itself. The .bat files run it.
 
 
@@ -97,8 +118,9 @@ GOOD TO KNOW
 ------------
 * The PC must be on, awake, signed in and NOT locked. The host stops the PC
   from going to sleep while it runs, but it can't show or get past the Windows
-  lock screen or a "Do you want to allow this app..." (UAC) prompt, and it
-  can't type into programs that were started as administrator.
+  lock screen, can't answer a "Do you want to allow this app..." (UAC) prompt
+  (see ADMINISTRATOR PROMPTS), and it can't type into programs that were
+  started as administrator.
 * After a restart Windows waits at the sign-in screen, so the host only comes
   back once someone signs in (unless Windows is set to sign in automatically),
   and only if you ran Add-To-Startup.bat.

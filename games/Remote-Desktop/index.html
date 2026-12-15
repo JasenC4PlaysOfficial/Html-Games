@@ -916,7 +916,7 @@ function vEnterSession() {
   $('c-pw').value = '';
   vShow('session');
   $('bar').classList.remove('min');
-  V.lastPong = performance.now(); V.frames = 0; V.fps = 0; V.ping = null;
+  V.lastPong = performance.now(); V.frames = 0; V.fps = 0; V.ping = null; V.uacWas = false;
   vRenderStat(); vRenderInfo();
   $('stage').focus();
   clearInterval(V.pingTimer);
@@ -958,9 +958,20 @@ function vRenderInfo() {
   show($('b-game'), canGame);
   if (!canGame && gameOn) gameSet(false);
   micRender();
+  // An administrator prompt ("Do you want to allow this app to make changes?") can only be answered at the PC.
+  const prompt = !!info.uac;
+  if (prompt !== !!V.uacWas) {
+    if (prompt) toast(info.uacSee
+      ? 'Windows is asking for administrator permission on the PC. You can see the question, but Windows only lets someone at the PC answer it.'
+      : 'Windows is showing an administrator prompt on the PC. Only someone at the PC can answer it.', 10000);
+    else toast('The administrator prompt on the PC is gone.', 4000);
+    V.uacWas = prompt;
+  }
   const msg = $('stage-msg');
   msg.textContent = info.blocked
-    ? 'The PC is showing its lock screen or an administrator prompt. Windows doesn\'t let those be seen or controlled from here.'
+    ? (prompt
+      ? 'Windows is showing an administrator prompt on the PC. It hides the screen until someone answers it at the PC. To see these prompts from here, run Show-Admin-Prompts.bat on the PC once.'
+      : 'The PC is showing its lock screen or an administrator prompt. Windows doesn\'t let those be seen or controlled from here.')
     : 'Waiting for the screen…';
   msg.classList.toggle('over', !!info.blocked);
   show(msg, !!info.blocked || !V.hasFrame);

@@ -1729,7 +1729,7 @@ namespace RemoteDesktopHost
         readonly Stopwatch clock = Stopwatch.StartNew();
         readonly long[] sendAt = new long[64];
         Sealer tx, rx;
-        volatile bool closed, forceKey = true, blocked, monDirty;
+        volatile bool closed, forceKey = true, blocked, monDirty, uac;
         volatile int screen = -1;
         volatile string quality = "auto";
         volatile int autoQ = 68, autoScale = 1, window = 3;
@@ -2073,6 +2073,7 @@ namespace RemoteDesktopHost
             {
                 case "p":
                     SendJson("{\"t\":\"pp\",\"ts\":" + Num(m, "ts").ToString("R", Inv) + "}");
+                    CheckPrompt();
                     break;
                 case "m":
                     if (can && Has(m, "x") && Has(m, "y")) { Native.MoveTo(Num(m, "x"), Num(m, "y"), screen); Touched(); }
@@ -2189,6 +2190,37 @@ namespace RemoteDesktopHost
 
         // ---------------------------------------------------------------- what the viewer is told about this PC
 
+        // Windows' administrator prompt ("Do you want to allow this app to make changes?") is drawn by consent.exe.
+        // Windows lets no ordinary program press its buttons, not even one running as administrator, so the
+        // viewer is only told that one is waiting. Checked with every ping, about every 2 seconds.
+        void CheckPrompt()
+        {
+            bool now = false;
+            try
+            {
+                Process[] ps = Process.GetProcessesByName("consent");
+                now = ps.Length > 0;
+                foreach (Process p in ps) p.Dispose();
+            }
+            catch { }
+            if (now == uac) return;
+            uac = now;
+            host.Log(now ? "Windows is showing an administrator prompt. Only someone at the PC can answer it." : "The administrator prompt is gone.");
+            PushInfo();
+        }
+
+        // True when Windows shows administrator prompts as a normal window (Show-Admin-Prompts.bat), which the
+        // host can copy, instead of on its separate protected screen, which it can't.
+        static bool PromptsOnScreen()
+        {
+            try
+            {
+                object v = Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "PromptOnSecureDesktop", 1);
+                return v is int && (int)v == 0;
+            }
+            catch { return false; }
+        }
+
         public void PushInfo()
         {
             if (!Authed) return;
@@ -2203,6 +2235,8 @@ namespace RemoteDesktopHost
             sb.Append("],\"scr\":").Append(screen)
               .Append(",\"viewOnly\":").Append(cfg.ViewOnly ? "true" : "false").Append(",\"rel\":true")
               .Append(",\"blocked\":").Append(blocked ? "true" : "false")
+              .Append(",\"uac\":").Append(uac ? "true" : "false")
+              .Append(",\"uacSee\":").Append(PromptsOnScreen() ? "true" : "false")
               .Append(",\"q\":\"").Append(quality).Append("\"")
               .Append(",\"snd\":true")
               .Append(",\"mic\":").Append(HostApp.J(MicName(cfg)))
