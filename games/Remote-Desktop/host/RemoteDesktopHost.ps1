@@ -1249,6 +1249,229 @@ namespace RemoteDesktopHost
         [PreserveSig] int GetNextPacketSize(out uint frames);
     }
 
+    // A controller on the viewer's device, shown to Windows as a wired Xbox 360 controller, so games and apps that
+    // read controllers (XInput, SDL, Steam, Chiaki) see it. Windows has no way for a program to simply "be" one, so
+    // it is plugged in through USB/IP (usbip-win2, when installed): this serves the pretend controller on 127.0.0.1
+    // and usbip.exe attaches it. Without usbip-win2 the viewer is not offered the controller.
+    class VirtualPad
+    {
+        static readonly byte[] DevDesc = Hex("12010002FFFFFF085E048E02140101020301");
+        static readonly byte[] CfgDesc = Hex("09023100010100A0FA" + "0904000002FF5D0100" + "1121000101258114000000001301080000" +
+                                             "07058103200004" + "07050103200008");
+        static readonly byte[][] Strings = { Hex("04030904"), StrDesc("Microsoft"), StrDesc("Controller"), StrDesc("RD0001") };
+
+        readonly object wl = new object();
+        readonly List<uint> pending = new List<uint>();
+        readonly byte[] report = new byte[20];
+        System.Net.Sockets.TcpListener listener;
+        System.Net.Sockets.NetworkStream stream;
+        int hubPort;
+        bool dirty = true;
+        volatile bool closed;
+
+        public static string Tool()
+        {
+            string pf = Environment.GetEnvironmentVariable("ProgramW6432");
+            if (string.IsNullOrEmpty(pf)) pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            string p = Path.Combine(pf, @"USBip\usbip.exe");
+            return File.Exists(p) ? p : null;
+        }
+
+        public static VirtualPad Open(out string why)
+        {
+            why = null;
+            string tool = Tool();
+            if (tool == null) { why = "usbip-win2 is not installed."; return null; }
+            VirtualPad p = new VirtualPad();
+            p.report[1] = 20;
+            p.listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+            p.listener.Start();
+            int port = ((IPEndPoint)p.listener.LocalEndpoint).Port;
+            Thread t = new Thread(p.Serve); t.IsBackground = true; t.Name = "controller"; t.Start();
+            string outp = Run(tool, "-t " + port + " attach -r 127.0.0.1 -b 1-1 --once", 15000);
+            Match m = Regex.Match(outp, @"attached to port (\d+)");
+            if (!m.Success) { why = "usbip-win2 said: " + outp.Trim(); p.Shut(); return null; }
+            p.hubPort = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+            return p;
+        }
+
+        public void Set(int buttons, int lt, int rt, int lx, int ly, int rx, int ry)
+        {
+            byte[] n = new byte[20];
+            n[1] = 20;
+            n[2] = (byte)buttons; n[3] = (byte)(buttons >> 8);
+            n[4] = (byte)Clamp(lt, 0, 255); n[5] = (byte)Clamp(rt, 0, 255);
+            PutAxis(n, 6, lx); PutAxis(n, 8, ly); PutAxis(n, 10, rx); PutAxis(n, 12, ry);
+            lock (wl)
+            {
+                bool same = true;
+                for (int i = 0; i < 20; i++) if (n[i] != report[i]) { same = false; break; }
+                if (same) return;
+                Buffer.BlockCopy(n, 0, report, 0, 20);
+                if (pending.Count > 0) { uint seq = pending[0]; pending.RemoveAt(0); Ret(seq, 0, report, 20); }
+                else dirty = true;
+            }
+        }
+
+        // Lets go of everything, unplugs the controller and stops serving it, without holding up the caller.
+        public void CloseLater()
+        {
+            Set(0, 0, 0, 0, 0, 0, 0);
+            Thread t = new Thread(() =>
+            {
+                Thread.Sleep(100);
+                string tool = Tool();
+                if (tool != null && hubPort > 0) Run(tool, "detach -p " + hubPort, 10000);
+                Shut();
+            });
+            t.IsBackground = true; t.Start();
+        }
+
+        void Shut()
+        {
+            closed = true;
+            try { listener.Stop(); } catch { }
+            lock (wl) { try { if (stream != null) stream.Close(); } catch { } stream = null; }
+        }
+
+        void Serve()
+        {
+            try
+            {
+                while (!closed)
+                {
+                    System.Net.Sockets.TcpClient c = listener.AcceptTcpClient();
+                    c.NoDelay = true;
+                    System.Net.Sockets.NetworkStream s = c.GetStream();
+                    lock (wl) { stream = s; pending.Clear(); dirty = true; }
+                    try { Talk(s); } catch { }
+                    lock (wl) { if (stream == s) stream = null; pending.Clear(); }
+                    try { c.Close(); } catch { }
+                }
+            }
+            catch { }
+        }
+
+        void Talk(Stream s)
+        {
+            byte[] h = new byte[48];
+            ReadFull(s, h, 8);
+            if (((h[2] << 8) | h[3]) != 0x8003) return;          // only "import" is offered
+            ReadFull(s, h, 32);                                   // bus id; there is only one device
+            byte[] r = new byte[8 + 312];
+            r[0] = 1; r[1] = 0x11; r[3] = 3;
+            DevInfo().CopyTo(r, 8);
+            lock (wl) s.Write(r, 0, r.Length);
+            byte[] data = new byte[1024];
+            while (!closed)
+            {
+                ReadFull(s, h, 48);
+                uint cmd = BE(h, 0), seq = BE(h, 4), dir = BE(h, 12), ep = BE(h, 16);
+                if (cmd == 2)
+                {
+                    uint target = BE(h, 20); bool found;
+                    lock (wl) found = pending.Remove(target);
+                    byte[] u = new byte[48];
+                    PutBE(u, 0, 4); PutBE(u, 4, seq); PutBE(u, 20, (uint)(found ? -104 : 0));
+                    lock (wl) s.Write(u, 0, 48);
+                    continue;
+                }
+                if (cmd != 1) return;
+                uint len = BE(h, 24); int np = (int)BE(h, 32);
+                int outLen = dir == 0 ? (int)len : 0, iso = np > 0 ? np * 16 : 0;
+                if (outLen < 0 || outLen + iso > 65536) return;
+                if (outLen + iso > data.Length) data = new byte[outLen + iso];
+                ReadFull(s, data, outLen + iso);
+                if (ep == 0) Control(seq, h);
+                else if (dir == 1)
+                {
+                    lock (wl)
+                    {
+                        if (dirty) { dirty = false; Ret(seq, 0, report, 20); }
+                        else pending.Add(seq);
+                    }
+                }
+                else lock (wl) Ret(seq, 0, null, 0);                // rumble and lights: nothing to do
+            }
+        }
+
+        void Control(uint seq, byte[] h)
+        {
+            int rt = h[40], rq = h[41], wv = h[42] | (h[43] << 8), wlen = h[46] | (h[47] << 8);
+            byte[] d = null; int status = 0;
+            if (rt == 0x80 && rq == 6)
+            {
+                int type = wv >> 8, ix = wv & 255;
+                if (type == 1) d = DevDesc;
+                else if (type == 2) d = CfgDesc;
+                else if (type == 3 && ix < Strings.Length) d = Strings[ix];
+                else status = -32;
+            }
+            else if ((rt & 0x80) != 0) d = new byte[rq == 0 ? 2 : wlen];
+            lock (wl)
+            {
+                if (status != 0) Ret(seq, status, null, 0);
+                else if (d != null) Ret(seq, 0, d, Math.Min(wlen, d.Length));
+                else Ret(seq, 0, null, 0);
+            }
+        }
+
+        // Answers one request (called with wl held).
+        void Ret(uint seq, int status, byte[] d, int n)
+        {
+            if (stream == null) return;
+            byte[] o = new byte[48 + n];
+            PutBE(o, 0, 3); PutBE(o, 4, seq); PutBE(o, 20, (uint)status); PutBE(o, 24, (uint)n);
+            if (n > 0) Buffer.BlockCopy(d, 0, o, 48, n);
+            try { stream.Write(o, 0, o.Length); } catch { }
+        }
+
+        static byte[] DevInfo()
+        {
+            byte[] b = new byte[312];
+            Encoding.ASCII.GetBytes("/rd/x360").CopyTo(b, 0);
+            Encoding.ASCII.GetBytes("1-1").CopyTo(b, 256);
+            PutBE(b, 288, 1); PutBE(b, 292, 1); PutBE(b, 296, 2);
+            b[300] = 0x04; b[301] = 0x5E; b[302] = 0x02; b[303] = 0x8E; b[304] = 0x01; b[305] = 0x14;
+            b[306] = 0xFF; b[307] = 0xFF; b[308] = 0xFF; b[309] = 1; b[310] = 1; b[311] = 1;
+            return b;
+        }
+
+        static string Run(string exe, string args, int ms)
+        {
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo(exe, args);
+                psi.UseShellExecute = false; psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
+                StringBuilder sb = new StringBuilder();
+                using (Process p = new Process())
+                {
+                    p.StartInfo = psi;
+                    p.OutputDataReceived += (o, e) => { if (e.Data != null) lock (sb) sb.AppendLine(e.Data); };
+                    p.ErrorDataReceived += (o, e) => { if (e.Data != null) lock (sb) sb.AppendLine(e.Data); };
+                    p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine();
+                    if (!p.WaitForExit(ms)) { try { p.Kill(); } catch { } lock (sb) sb.Append("(no answer)"); }
+                    else p.WaitForExit();
+                }
+                lock (sb) return sb.ToString();
+            }
+            catch (Exception e) { return e.Message; }
+        }
+
+        static void ReadFull(Stream s, byte[] b, int n)
+        {
+            int got = 0;
+            while (got < n) { int k = s.Read(b, got, n - got); if (k <= 0) throw new IOException("closed"); got += k; }
+        }
+        static uint BE(byte[] b, int o) { return (uint)((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]); }
+        static void PutBE(byte[] b, int o, uint v) { b[o] = (byte)(v >> 24); b[o + 1] = (byte)(v >> 16); b[o + 2] = (byte)(v >> 8); b[o + 3] = (byte)v; }
+        static int Clamp(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+        static void PutAxis(byte[] b, int o, int v) { v = Clamp(v, -32768, 32767); b[o] = (byte)v; b[o + 1] = (byte)(v >> 8); }
+        static byte[] Hex(string s) { byte[] b = new byte[s.Length / 2]; for (int i = 0; i < b.Length; i++) b[i] = Convert.ToByte(s.Substring(i * 2, 2), 16); return b; }
+        static byte[] StrDesc(string s) { byte[] b = new byte[2 + s.Length * 2]; b[0] = (byte)b.Length; b[1] = 3; Encoding.Unicode.GetBytes(s).CopyTo(b, 2); return b; }
+    }
+
     // The viewer's microphone. Windows has no way for a program to simply "be" a microphone, so the sound is played
     // into the playing end of a virtual sound cable (VB-CABLE and the like); apps on the PC then pick the cable's
     // other end as their microphone. Without such a cable on the PC there is nothing to play into, and the viewer
@@ -1869,6 +2092,8 @@ namespace RemoteDesktopHost
         // ---------------------------------------------------------------- the viewer's microphone
 
         MicOut mic;
+        VirtualPad pad;
+        bool padTried;
         string micName = "";
         readonly short[] micPcm = new short[4800];
 
@@ -1898,6 +2123,14 @@ namespace RemoteDesktopHost
         {
             int id; string name;
             return !cfg.ViewOnly && MicOut.Find(out id, out name) ? name : "";
+        }
+
+        void PadOff(bool say)
+        {
+            VirtualPad p = pad; pad = null; padTried = false;
+            if (p == null) return;
+            p.CloseLater();
+            if (say) host.Log("The viewer's controller is unplugged.");
         }
 
         void MicOff(bool say)
@@ -2030,6 +2263,7 @@ namespace RemoteDesktopHost
                 Abort();
                 SetSound(false);
                 MicOff(true);
+                PadOff(true);
                 ReleaseAll();
                 DropTransfers();
                 host.SessionEnded(this);
@@ -2181,6 +2415,22 @@ namespace RemoteDesktopHost
                 }
                 case "au": SetSound(Num(m, "on") != 0); break;
                 case "mic": if (Num(m, "on") == 0) MicOff(true); break;
+                case "g":
+                    if (!can) break;
+                    if (Num(m, "off") != 0) { PadOff(true); break; }
+                    if (pad == null)
+                    {
+                        if (padTried) break;
+                        padTried = true;
+                        string why;
+                        pad = VirtualPad.Open(out why);
+                        if (pad == null) { host.Log("Couldn't plug the viewer's controller into this PC. " + why); break; }
+                        padTried = false;
+                        host.Log("The viewer's controller is plugged into this PC as an Xbox 360 controller.");
+                    }
+                    pad.Set(Int(m, "b"), Int(m, "lt"), Int(m, "rt"), Int(m, "lx"), Int(m, "ly"), Int(m, "rx"), Int(m, "ry"));
+                    Touched();
+                    break;
                 case "xs": TransferStart(m); break;
                 case "xe": TransferEnd(Str(m, "id"), false); break;
                 case "xc": TransferEnd(Str(m, "id"), true); break;
@@ -2234,6 +2484,7 @@ namespace RemoteDesktopHost
             Config cfg = host.Cfg;
             sb.Append("],\"scr\":").Append(screen)
               .Append(",\"viewOnly\":").Append(cfg.ViewOnly ? "true" : "false").Append(",\"rel\":true")
+              .Append(",\"pad\":").Append(!cfg.ViewOnly && VirtualPad.Tool() != null ? "true" : "false")
               .Append(",\"blocked\":").Append(blocked ? "true" : "false")
               .Append(",\"uac\":").Append(uac ? "true" : "false")
               .Append(",\"uacSee\":").Append(PromptsOnScreen() ? "true" : "false")

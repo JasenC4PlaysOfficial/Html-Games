@@ -1079,6 +1079,36 @@ function micRender() {
     : 'Use this device\'s microphone on the PC. Apps there hear it as "' + ((V.info && V.info.mic) || '') + '".';
   if (!can && M.on) micStop(false);
 }
+// ---------------------------------------------------------------- controller
+// A controller on this device is plugged into the PC as an Xbox 360 controller (when the PC can, see info.pad).
+// Browsers only show a controller to the page after one of its buttons is pressed.
+const PAD = { last: '', had: false };
+const PAD_BITS = [0x1000, 0x2000, 0x4000, 0x8000, 0x100, 0x200, -1, -2, 0x20, 0x10, 0x40, 0x80, 0x1, 0x2, 0x4, 0x8, 0x400];
+function padAxis(v, flip) {
+  v = +v || 0; if (Math.abs(v) < 0.08) v = 0;
+  v = Math.round(v * 256) / 256; if (flip) v = -v;
+  return Math.max(-32768, Math.min(32767, Math.round(v * 32767)));
+}
+function padPoll() {
+  const can = sessionOn() && V.info && V.info.pad && !V.info.viewOnly;
+  let gp = null;
+  if (can && navigator.getGamepads) { try { for (const g of navigator.getGamepads()) if (g && g.connected) { gp = g; break; } } catch (e) { } }
+  if (!gp) {
+    if (PAD.had) { PAD.had = false; PAD.last = ''; if (V.authed) vSend({ t: 'g', off: 1 }); if (can) toast('Controller unplugged from the PC.'); }
+    return;
+  }
+  let b = 0, lt = 0, rt = 0;
+  gp.buttons.forEach((x, i) => {
+    const bit = PAD_BITS[i], v = x ? +x.value || 0 : 0, down = !!x && (x.pressed || v > 0.5);
+    if (bit === -1) lt = Math.round(v * 255); else if (bit === -2) rt = Math.round(v * 255); else if (bit && down) b |= bit;
+  });
+  const s = { t: 'g', b, lt, rt, lx: padAxis(gp.axes[0]), ly: padAxis(gp.axes[1], true), rx: padAxis(gp.axes[2]), ry: padAxis(gp.axes[3], true) };
+  const key = JSON.stringify(s);
+  if (key === PAD.last) return;
+  PAD.last = key; vSend(s);
+  if (!PAD.had) { PAD.had = true; toast('Your controller is plugged into the PC as an Xbox controller.'); }
+}
+setInterval(padPoll, 8);
 // One piece of sound (numbers from -1 to 1) to the PC.
 function micSend(f, rate) {
   if (!M.on) return;
